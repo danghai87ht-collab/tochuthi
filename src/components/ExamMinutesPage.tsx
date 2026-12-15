@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { FileDown, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import type { Exam, ExamSite, ExportFontSize, FormRecord } from '../types/exam';
 import { formatDateVN } from '../utils/examAlgorithms';
@@ -12,6 +12,7 @@ import {
   type ExamMinutesTemplateId,
   type MinutesExportContext,
 } from '../utils/minutesExporters';
+import { DottedLine, DottedSegments } from './DottedLine';
 
 interface ExamMinutesPageProps {
   exam: Exam | null;
@@ -213,8 +214,8 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
   return (
     <div className="space-y-5">
       <style media="print">{`
-        @page minutes-portrait { size: A4 portrait; margin: 8mm; }
-        @page minutes-landscape { size: A4 landscape; margin: 8mm; }
+        @page minutes-portrait { size: A4 portrait; margin: 20mm 15mm 20mm 20mm; }
+        @page minutes-landscape { size: A4 landscape; margin: 20mm 15mm 20mm 20mm; }
         .minutes-portrait-sheet { page: minutes-portrait; }
         .minutes-landscape-sheet { page: minutes-landscape; }
       `}</style>
@@ -405,25 +406,27 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
         <div className="print-only-area space-y-6">
           {exportContexts.map((ctx, cIdx) => {
             const dp = extractDatePartsVN(ctx.examDate);
-            const subjectText = ctx.subjectName || '........................';
-            const baseSheetPt = fontSize === 14 ? 11.5 : 10.8;
+            const subjectText = ctx.subjectName || '';
+            const baseSheetPt = fontSize === 14 ? 12.5 : 11.5;
 
             return orderedSelectedTemplates.map((tplId) => {
               const meta = EXAM_MINUTES_TEMPLATES.find((t) => t.id === tplId)!;
               const isLandscape = meta.orientation === 'landscape';
               const sheetClass = isLandscape ? 'minutes-landscape-sheet' : 'minutes-portrait-sheet';
+              const isCompact = tplId === 'M2' || tplId === 'M4' || tplId === 'M5' || tplId === 'M6_M7' || tplId === 'M10' || tplId === 'M11';
               const printFitVars = {
-                '--print-font-size': `${isLandscape ? 9.5 : 10}pt`,
+                '--print-font-size': `${tplId === 'M6_M7' ? 10 : isLandscape ? 10 : isCompact ? 10.5 : fontSize === 14 ? 13 : 12}pt`,
                 '--print-cell-py': tplId === 'M2' || tplId === 'M4' || tplId === 'M5' ? '2px' : '3px',
-                '--print-sheet-pad': '5mm',
+                '--print-sheet-pad': '0mm',
               } as CSSProperties;
 
               return (
                 <div
                   key={`${cIdx}_${tplId}`}
-                  className={`print-page-break doc-preview-sheet ${sheetClass} mx-auto rounded-lg border border-slate-300 bg-white p-8 shadow-xs`}
+                  className={`print-page-break doc-preview-sheet ${sheetClass} mx-auto rounded-lg border border-slate-300 bg-white shadow-xs`}
                   style={{
-                    maxWidth: isLandscape ? '1060px' : '820px',
+                    maxWidth: isLandscape ? '297mm' : '210mm',
+                    padding: '20mm 15mm 20mm 20mm',
                     fontSize: `${baseSheetPt}pt`,
                     ...printFitVars,
                   }}
@@ -499,7 +502,7 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                         Buổi thi thứ: ............. ngày thi: {dp.full}
                       </div>
                       <div className="space-y-1 text-[0.94em]">
-                        <div>1. Cách đánh số báo danh: Cách ......</div>
+                        <DottedLine label="1. Cách đánh số báo danh: Cách " />
                         <div>2. Coi thi, Giám sát:</div>
                       </div>
                       <table className="text-[0.9em]">
@@ -548,26 +551,32 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                           Hồi: ...... giờ ...... ngày {dp.day} tháng {dp.month} năm {dp.year}; tại
                           phòng làm việc chung của Điểm thi.
                         </div>
-                        <div>1. Họ và tên Cán bộ Coi thi: ....................................................................................</div>
-                        <div className="pl-4">Đơn vị công tác: ...............................................................................................</div>
-                        <div>2. Họ và tên Cán bộ Coi thi: ....................................................................................</div>
-                        <div className="pl-4">Đơn vị công tác: ...............................................................................................</div>
-                        <div>3. Họ và tên giám sát THI: ......................................................................................</div>
-                        <div className="pl-4">Đơn vị công tác: ...............................................................................................</div>
+                        <DottedLine label="1. Họ và tên Cán bộ Coi thi: " />
+                        <div className="pl-5">
+                          <DottedLine label="Đơn vị công tác: " />
+                        </div>
+                        <DottedLine label="2. Họ và tên Cán bộ Coi thi: " />
+                        <div className="pl-5">
+                          <DottedLine label="Đơn vị công tác: " />
+                        </div>
+                        <DottedLine label="3. Họ và tên giám sát thi: " />
+                        <div className="pl-5">
+                          <DottedLine label="Đơn vị công tác: " />
+                        </div>
                         <div className="font-bold pt-1">Xác nhận tình trạng niêm phong Gói đựng đề thi:</div>
-                        <div>..................................................................................................................................</div>
-                        <div>..................................................................................................................................</div>
-                        <div>..................................................................................................................................</div>
+                        <DottedLine />
+                        <DottedLine />
+                        <DottedLine />
                         <div className="pt-1">Họ tên, chữ ký của các thành viên chứng kiến:</div>
-                        <div>..................................................................................................................................</div>
-                        <div>..................................................................................................................................</div>
-                        <div>..................................................................................................................................</div>
+                        <DottedLine />
+                        <DottedLine />
+                        <DottedLine />
                       </div>
                       <div className="grid grid-cols-2 pt-3 text-center">
                         <div />
                         <div>
                           <div className="italic">
-                            Hà Nội, ngày {dp.day} tháng {dp.month} năm {dp.year}
+                            Ba Vì, ngày {dp.day} tháng {dp.month} năm {dp.year}
                           </div>
                           <div className="font-bold">TRƯỞNG ĐIỂM THI</div>
                           <div className="italic text-[0.92em]">(Họ tên và chữ ký)</div>
@@ -587,10 +596,13 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                         Buổi thi thứ: ............. ngày thi: {dp.full}
                       </div>
                       <div className="text-[0.94em] space-y-1">
-                        <div>
-                          Họ tên người giao: ......................................... Chức vụ:
-                          ...................... Chữ ký: ................
-                        </div>
+                        <DottedSegments
+                          segments={[
+                            { label: 'Họ tên người giao: ', stopFraction: 0.46 },
+                            { label: 'Chức vụ: ', stopFraction: 0.76 },
+                            { label: 'Chữ ký: ', stopFraction: 1.0 },
+                          ]}
+                        />
                         <div>
                           Đã tiến hành giao đề thi cho các Cán bộ Coi thi{' '}
                           <span className="italic">(Cán bộ Coi thi ghi tình trạng niêm phong túi đề thi)</span>
@@ -600,7 +612,7 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                         <thead>
                           <tr className="text-center font-bold">
                             <th className="w-10 px-1.5 py-1">TT</th>
-                            <th className="w-20 px-1.5 py-1">Phòng THI số</th>
+                            <th className="w-20 px-1.5 py-1">Phòng thi số</th>
                             <th className="px-2 py-1">Họ tên người nhận</th>
                             <th className="w-20 px-1.5 py-1">Số túi đề</th>
                             <th className="w-36 px-2 py-1">Tình trạng niêm phong</th>
@@ -621,7 +633,7 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                         </tbody>
                       </table>
                       <div className="text-[0.94em] pt-1">
-                        Các hiện tượng đặc biệt (nếu có): ...............................................................................................
+                        <DottedLine label="Các hiện tượng đặc biệt (nếu có): " />
                       </div>
                     </div>
                   )}
@@ -632,33 +644,32 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                       <div className="text-center font-bold">BIÊN BẢN THU BÀI THI</div>
                       <div className="text-center font-bold">
                         Buổi thi thứ: ............. ngày thi: {dp.full} &nbsp;&nbsp;&nbsp; Môn thi:{' '}
-                        {subjectText}
+                        {subjectText || '........................'}
                       </div>
                       <div className="text-[0.94em] space-y-1">
-                        <div>
-                          Họ và tên người nhận bài thi:
-                          ................................................................................................
-                        </div>
-                        <div>
-                          Chức vụ Điểm thi: .......................................... Chữ ký:
-                          ..................................................
-                        </div>
+                        <DottedLine label="Họ và tên người nhận bài thi: " />
+                        <DottedSegments
+                          segments={[
+                            { label: 'Chức vụ Điểm thi: ', stopFraction: 0.54 },
+                            { label: 'Chữ ký: ', stopFraction: 1.0 },
+                          ]}
+                        />
                       </div>
                       <table className="text-[0.9em]">
                         <thead>
                           <tr className="text-center font-bold">
                             <th className="w-16 px-1.5 py-1.5">Phòng thi</th>
                             <th className="w-16 px-1.5 py-1.5">Số đề thi thừa</th>
-                            <th className="w-16 px-1.5 py-1.5">Số bài THI</th>
-                            <th className="w-16 px-1.5 py-1.5">Số tờ giấy THI</th>
+                            <th className="w-16 px-1.5 py-1.5">Số bài thi</th>
+                            <th className="w-16 px-1.5 py-1.5">Số tờ giấy thi</th>
                             <th className="px-2 py-1.5">Họ tên người nộp bài</th>
                             <th className="w-24 px-1.5 py-1.5">Ký nộp</th>
                           </tr>
                         </thead>
                         <tbody>
                           {Array.from({ length: 11 }, (_, i) => (
-                            <>
-                              <tr key={`${i}_1`}>
+                            <Fragment key={i}>
+                              <tr>
                                 <td rowSpan={2} className="px-1.5 py-1" />
                                 <td rowSpan={2} className="px-1.5 py-1" />
                                 <td rowSpan={2} className="px-1.5 py-1" />
@@ -666,11 +677,11 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                                 <td className="px-2 py-1">Cán bộ Coi thi 1:</td>
                                 <td className="px-1.5 py-1" />
                               </tr>
-                              <tr key={`${i}_2`}>
+                              <tr>
                                 <td className="px-2 py-1">Cán bộ Coi thi 2:</td>
                                 <td className="px-1.5 py-1" />
                               </tr>
-                            </>
+                            </Fragment>
                           ))}
                         </tbody>
                       </table>
@@ -686,28 +697,22 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                           <div>Vi phạm của học sinh</div>
                         </div>
                         <div className="space-y-1.5">
-                          <div>
-                            Hồi ...... giờ ...... ngày {dp.full}, trong giờ thi môn: {subjectText}
-                          </div>
-                          <div>
-                            Họ và tên học sinh vi phạm: ..........................................................................................................
-                          </div>
-                          <div>
-                            Số báo danh: ......................................................., tại Phòng thi số: .......................................
-                          </div>
-                          <div>
-                            Hiện tượng: .................................................................................................................................
-                          </div>
-                          <div>....................................................................................................................................................</div>
-                          <div>
-                            Tài liệu thu được: ......................................................................................................................
-                          </div>
-                          <div>
-                            Biện pháp đã giải quyết: .............................................................................................................
-                          </div>
-                          <div>
-                            Đề nghị hình thức kỷ luật: ........................................................................................................
-                          </div>
+                          <DottedLine
+                            label={`Hồi ...... giờ ...... ngày ${dp.full}, trong giờ thi môn: `}
+                            value={subjectText}
+                          />
+                          <DottedLine label="Họ và tên học sinh vi phạm: " />
+                          <DottedSegments
+                            segments={[
+                              { label: 'Số báo danh: ', stopFraction: 0.55 },
+                              { label: ', tại Phòng thi số: ', stopFraction: 1.0 },
+                            ]}
+                          />
+                          <DottedLine label="Hiện tượng: " />
+                          <DottedLine />
+                          <DottedLine label="Tài liệu thu được: " />
+                          <DottedLine label="Biện pháp đã giải quyết: " />
+                          <DottedLine label="Đề nghị hình thức kỷ luật: " />
                         </div>
                         <div className="grid grid-cols-4 gap-2 pt-2 text-center text-[0.92em]">
                           {[
@@ -733,24 +738,20 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                           <div>Vi phạm của cán bộ làm thi</div>
                         </div>
                         <div className="space-y-1.5">
-                          <div>
-                            Hồi ...... giờ ...... ngày {dp.full}, trong giờ thi môn: {subjectText}
-                          </div>
-                          <div>
-                            Họ và tên người vi phạm quy chế thi: ........................................................................................
-                          </div>
-                          <div>
-                            Chức vụ, nơi công tác: ................................................., Chức vụ trong Điểm thi: ......................
-                          </div>
-                          <div>
-                            Hiện tượng vi phạm: ...................................................................................................................
-                          </div>
-                          <div>
-                            Biện pháp đã giải quyết: .............................................................................................................
-                          </div>
-                          <div>
-                            Đề nghị hình thức kỷ luật: ........................................................................................................
-                          </div>
+                          <DottedLine
+                            label={`Hồi ...... giờ ...... ngày ${dp.full}, trong giờ thi môn: `}
+                            value={subjectText}
+                          />
+                          <DottedLine label="Họ và tên người vi phạm quy chế thi: " />
+                          <DottedSegments
+                            segments={[
+                              { label: 'Chức vụ, nơi công tác: ', stopFraction: 0.56 },
+                              { label: ', Chức vụ trong Điểm thi: ', stopFraction: 1.0 },
+                            ]}
+                          />
+                          <DottedLine label="Hiện tượng vi phạm: " />
+                          <DottedLine label="Biện pháp đã giải quyết: " />
+                          <DottedLine label="Đề nghị hình thức kỷ luật: " />
                         </div>
                         <div className="grid grid-cols-4 gap-2 pt-2 text-center text-[0.92em]">
                           {[
@@ -774,30 +775,25 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                       <MinutesSheetHeader code="Mẫu M8" examName={ctx.examName} siteName={ctx.siteName} />
                       <div className="pt-1 text-center font-bold leading-snug">
                         <div>BIÊN BẢN</div>
-                        <div>Về sự việc bất thường xảy ra trong Phòng thi</div>
+                        <div>Về sự việc bất thường xảy ra trong phòng thi</div>
                       </div>
                       <div className="space-y-1.5 leading-relaxed pt-2">
                         <div>
                           Hồi ............ giờ ........... phút ngày {dp.day} tháng {dp.month} năm {dp.year}.
                         </div>
-                        <div>
-                          Trong giờ THI môn: {subjectText} &nbsp;&nbsp;&nbsp;&nbsp; Phòng thi số: ..................
-                        </div>
-                        <div>
-                          đã xảy ra sự việc như sau: ..................................................................................................
-                        </div>
+                        <DottedSegments
+                          segments={[
+                            { label: 'Trong giờ thi môn: ', value: subjectText, stopFraction: 0.58 },
+                            { label: 'Phòng thi số: ', stopFraction: 1.0 },
+                          ]}
+                        />
+                        <DottedLine label="đã xảy ra sự việc như sau: " />
                         {Array.from({ length: 7 }, (_, i) => (
-                          <div key={`a_${i}`}>
-                            ................................................................................................................................................
-                          </div>
+                          <DottedLine key={`a_${i}`} />
                         ))}
-                        <div>
-                          Biện pháp đã giải quyết: ......................................................................................................
-                        </div>
+                        <DottedLine label="Biện pháp đã giải quyết: " />
                         {Array.from({ length: 10 }, (_, i) => (
-                          <div key={`b_${i}`}>
-                            ................................................................................................................................................
-                          </div>
+                          <DottedLine key={`b_${i}`} />
                         ))}
                       </div>
                       <div className="grid grid-cols-4 gap-2 pt-3 text-center text-[0.92em]">
@@ -828,30 +824,32 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                         Buổi thi thứ: ............. ngày thi: {dp.full}
                       </div>
                       <div className="pl-16 font-bold space-y-1">
-                        <div>Môn thi: {subjectText}</div>
-                        <div>Phòng thi số: .....................................................</div>
+                        <DottedLine label="Môn thi: " value={subjectText} />
+                        <DottedLine label="Phòng thi số: " />
                       </div>
                       <div className="space-y-2 leading-relaxed pt-1">
                         <div>
                           Hồi: ......... giờ ...... ngày {dp.day} tháng {dp.month} năm {dp.year};
                         </div>
                         <div className="font-bold">Xác nhận tình trạng niêm phong túi đề thi:</div>
-                        <div>..................................................................................................................................</div>
-                        <div>..................................................................................................................................</div>
-                        <div>..................................................................................................................................</div>
+                        <DottedLine />
+                        <DottedLine />
+                        <DottedLine />
                         <div className="font-bold pt-1">Họ tên, chữ ký của các học sinh chứng kiến:</div>
-                        <div>
-                          1. Họ và tên học sinh thứ nhất: ....................................................................................
-                        </div>
-                        <div>
-                          Số báo danh: ..................................... chữ ký: ............................................................
-                        </div>
-                        <div>
-                          2. Họ và tên học sinh thứ hai: ......................................................................................
-                        </div>
-                        <div>
-                          Số báo danh: ..................................... chữ ký: ............................................................
-                        </div>
+                        <DottedLine label="1. Họ và tên học sinh thứ nhất: " />
+                        <DottedSegments
+                          segments={[
+                            { label: 'Số báo danh: ', stopFraction: 0.46 },
+                            { label: 'chữ ký: ', stopFraction: 1.0 },
+                          ]}
+                        />
+                        <DottedLine label="2. Họ và tên học sinh thứ hai: " />
+                        <DottedSegments
+                          segments={[
+                            { label: 'Số báo danh: ', stopFraction: 0.46 },
+                            { label: 'chữ ký: ', stopFraction: 1.0 },
+                          ]}
+                        />
                       </div>
                       <div className="grid grid-cols-2 gap-6 pt-5 text-center">
                         <div>

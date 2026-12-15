@@ -21,8 +21,12 @@ import type { Exam, ExamSite, ExportFontSize } from '../types/exam';
 import { formatDateVN } from './examAlgorithms';
 import { ALL_SITES, normalizeExam } from './examDefaults';
 import {
+  A4_STD_MARGINS_MM,
   CELL_BORDERS,
+  drawPdfDottedLine,
+  EXCEL_A4_STD_MARGINS,
   makeDocxCell,
+  makeDocxDottedParagraph,
   makeRun,
   NO_BORDERS,
   PDF_FONT_FAMILY,
@@ -100,7 +104,7 @@ export const EXAM_MINUTES_TEMPLATES: ExamMinutesTemplateMeta[] = [
   {
     id: 'M8',
     code: 'Mẫu M8',
-    title: 'Biên bản về sự việc bất thường xảy ra trong Phòng thi',
+    title: 'Biên bản về sự việc bất thường xảy ra trong phòng thi',
     orientation: 'portrait',
     hasSubject: true,
   },
@@ -211,23 +215,24 @@ function drawMinutesPdfHeader(
   examName: string,
   siteName: string,
   startY: number,
-  marginX: number,
+  marginLeft: number,
+  marginRight: number,
   fontPt: number
 ): number {
   const pageW = doc.internal.pageSize.getWidth();
-  const contentW = pageW - marginX * 2;
-  const lineH = Math.max(3.8, fontPt * 0.42);
+  const contentW = pageW - marginLeft - marginRight;
+  const lineH = Math.max(3.8, fontPt * 0.4);
 
   // Top-right template code
   doc.setFont(PDF_FONT_FAMILY, 'bold');
   doc.setFontSize(fontPt);
-  doc.text(codeLabel, pageW - marginX, startY, { align: 'right' });
+  doc.text(codeLabel, pageW - marginRight, startY, { align: 'right' });
 
   const y0 = startY + lineH;
   const leftMaxW = contentW * 0.42;
   const rightMaxW = contentW * 0.56;
-  const leftCenterX = marginX + leftMaxW / 2;
-  const rightCenterX = marginX + contentW - rightMaxW / 2;
+  const leftCenterX = marginLeft + leftMaxW / 2;
+  const rightCenterX = marginLeft + contentW - rightMaxW / 2;
 
   doc.setFont(PDF_FONT_FAMILY, 'bold');
   doc.setFontSize(fontPt);
@@ -255,23 +260,24 @@ function drawMinutesPdfHeader(
   doc.setLineWidth(0.25);
   doc.line(rightCenterX - mottoW / 2, mottoY + 0.9, rightCenterX + mottoW / 2, mottoY + 0.9);
 
-  return Math.max(ly, mottoY + lineH) + 2.5;
+  return Math.max(ly, mottoY + lineH) + 2;
 }
 
 function drawFourSignaturesPdf(
   doc: jsPDF,
   cols: { title: string; subtitle: string }[],
   y: number,
-  marginX: number,
+  marginLeft: number,
+  marginRight: number,
   fontPt: number
 ): void {
   const pageW = doc.internal.pageSize.getWidth();
-  const contentW = pageW - marginX * 2;
+  const contentW = pageW - marginLeft - marginRight;
   const colW = contentW / cols.length;
   const lineH = Math.max(3.8, fontPt * 0.4);
 
   cols.forEach((col, i) => {
-    const cx = marginX + colW * i + colW / 2;
+    const cx = marginLeft + colW * i + colW / 2;
     doc.setFont(PDF_FONT_FAMILY, 'bold');
     doc.setFontSize(fontPt);
     const titleLines = doc.splitTextToSize(col.title, colW - 2) as string[];
@@ -297,37 +303,46 @@ function renderSingleMinutePdf(
   fontSize: ExportFontSize
 ): void {
   const pageW = doc.internal.pageSize.getWidth();
-  const pageH = doc.internal.pageSize.getHeight();
+  const marginLeft = A4_STD_MARGINS_MM.left;
+  const marginRight = A4_STD_MARGINS_MM.right;
+  const topY = A4_STD_MARGINS_MM.top;
+  const bottomY = A4_STD_MARGINS_MM.bottom;
+  const xEnd = pageW - marginRight;
+  const contentW = pageW - marginLeft - marginRight;
+  const contentCenterX = marginLeft + contentW / 2;
+
   const dp = extractDatePartsVN(ctx.examDate);
   const subjectText = ctx.subjectName || '........................';
-  const basePt = fontSize === 14 ? 11.5 : 10.8;
+
+  // Standard 13/14pt for spacious prose forms; lightly compacted on 20-row/dual forms to fit 1 A4 page strictly
+  const fullPt = fontSize === 14 ? 13.5 : 12.8;
+  const densePt = fontSize === 14 ? 11.5 : 10.8;
+  const tablePt = fontSize === 14 ? 9.6 : 9.1;
 
   if (tplId === 'M1') {
-    const marginX = 14;
-    const contentW = pageW - marginX * 2;
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M1', ctx.examName, ctx.siteName, 11, marginX, basePt);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M1', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, densePt);
 
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt);
-    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, pageW / 2, y, { align: 'center' });
-    y += 6.5;
+    doc.setFontSize(densePt);
+    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, contentCenterX, y, { align: 'center' });
+    y += 6;
 
-    doc.text('DANH SÁCH CÁN BỘ COI THI VẮNG MẶT', pageW / 2, y, { align: 'center' });
-    y += 2.5;
+    doc.text('DANH SÁCH CÁN BỘ COI THI VẮNG MẶT', contentCenterX, y, { align: 'center' });
+    y += 2.2;
 
     autoTable(doc, {
       startY: y,
-      margin: { left: marginX, right: marginX, bottom: 8 },
+      margin: { left: marginLeft, right: marginRight, bottom: bottomY },
       head: [['TT', 'Họ và tên', 'Đơn vị công tác', 'Lý do vắng']],
       body: Array.from({ length: 10 }, (_, i) => [`${i + 1}.`, '', '', '']),
       theme: 'grid',
       styles: {
         font: PDF_FONT_FAMILY,
-        fontSize: 9.5,
+        fontSize: tablePt,
         textColor: [0, 0, 0],
         lineColor: [0, 0, 0],
         lineWidth: 0.2,
-        cellPadding: { top: 1.6, bottom: 1.6, left: 2, right: 2 },
+        cellPadding: { top: 1.4, bottom: 1.4, left: 2, right: 2 },
         valign: 'middle',
       },
       headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
@@ -339,25 +354,25 @@ function renderSingleMinutePdf(
       },
     });
 
-    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
+    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 6;
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt);
-    doc.text('DANH SÁCH CÁN BỘ COI THI ĐƯỢC BỔ SUNG', pageW / 2, y, { align: 'center' });
-    y += 2.5;
+    doc.setFontSize(densePt);
+    doc.text('DANH SÁCH CÁN BỘ COI THI ĐƯỢC BỔ SUNG', contentCenterX, y, { align: 'center' });
+    y += 2.2;
 
     autoTable(doc, {
       startY: y,
-      margin: { left: marginX, right: marginX, bottom: 12 },
+      margin: { left: marginLeft, right: marginRight, bottom: bottomY },
       head: [['TT', 'Họ và tên', 'Đơn vị công tác', 'Ghi chú']],
       body: Array.from({ length: 10 }, (_, i) => [`${i + 1}.`, '', '', '']),
       theme: 'grid',
       styles: {
         font: PDF_FONT_FAMILY,
-        fontSize: 9.5,
+        fontSize: tablePt,
         textColor: [0, 0, 0],
         lineColor: [0, 0, 0],
         lineWidth: 0.2,
-        cellPadding: { top: 1.6, bottom: 1.6, left: 2, right: 2 },
+        cellPadding: { top: 1.4, bottom: 1.4, left: 2, right: 2 },
         valign: 'middle',
       },
       headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
@@ -371,49 +386,50 @@ function renderSingleMinutePdf(
 
     y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 5;
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(9.5);
+    doc.setFontSize(tablePt);
     const labelPrefix = 'Ghi chú: ';
-    doc.text(labelPrefix, marginX, y);
+    doc.text(labelPrefix, marginLeft, y);
     const wPrefix = doc.getTextWidth(labelPrefix);
     doc.setFont(PDF_FONT_FAMILY, 'italic');
-    doc.text('chỉ ghi những biến động về Cán bộ Coi thi so với buổi thi trước', marginX + wPrefix, y);
+    doc.text('chỉ ghi những biến động về Cán bộ Coi thi so với buổi thi trước', marginLeft + wPrefix, y);
     return;
   }
 
   if (tplId === 'M2') {
-    const marginX = 14;
-    const contentW = pageW - marginX * 2;
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M2', ctx.examName, ctx.siteName, 11, marginX, basePt);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M2', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, densePt);
 
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt + 0.5);
-    doc.text('BIÊN BẢN PHÂN CÔNG COI THI, GIÁM SÁT', pageW / 2, y + 1, { align: 'center' });
-    doc.text('VÀ CÁCH ĐÁNH SỐ BÁO DANH TRONG PHÒNG THI', pageW / 2, y + 6, { align: 'center' });
-    y += 12;
+    doc.setFontSize(densePt + 0.5);
+    doc.text('BIÊN BẢN PHÂN CÔNG COI THI, GIÁM SÁT', contentCenterX, y + 0.5, { align: 'center' });
+    doc.text('VÀ CÁCH ĐÁNH SỐ BÁO DANH TRONG PHÒNG THI', contentCenterX, y + 5, { align: 'center' });
+    y += 10.5;
 
-    doc.setFontSize(basePt);
-    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, pageW / 2, y, { align: 'center' });
-    y += 6;
-
-    doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.text('1. Cách đánh số báo danh: Cách ......', marginX + 2, y);
+    doc.setFontSize(densePt);
+    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, contentCenterX, y, { align: 'center' });
     y += 5.5;
-    doc.text('2. Coi thi, Giám sát:', marginX + 2, y);
-    y += 3;
+
+    drawPdfDottedLine(doc, marginLeft + 2, xEnd, y, densePt - 0.5, [
+      { label: '1. Cách đánh số báo danh: Cách ' },
+    ]);
+    y += 5;
+    doc.setFont(PDF_FONT_FAMILY, 'normal');
+    doc.setFontSize(densePt - 0.5);
+    doc.text('2. Coi thi, Giám sát:', marginLeft + 2, y);
+    y += 2.5;
 
     autoTable(doc, {
       startY: y,
-      margin: { left: marginX, right: marginX, bottom: 22 },
+      margin: { left: marginLeft, right: marginRight, bottom: bottomY + 12 },
       head: [['TT', 'Phòng thi số', 'Họ tên Cán bộ Coi thi 1', 'Họ tên Cán bộ Coi thi 2', 'Họ tên Giám sát']],
       body: Array.from({ length: 20 }, (_, i) => [String(i + 1), '', '', '', '']),
       theme: 'grid',
       styles: {
         font: PDF_FONT_FAMILY,
-        fontSize: 9.2,
+        fontSize: tablePt,
         textColor: [0, 0, 0],
         lineColor: [0, 0, 0],
         lineWidth: 0.2,
-        cellPadding: { top: 1.2, bottom: 1.2, left: 1.5, right: 1.5 },
+        cellPadding: { top: 1.05, bottom: 1.05, left: 1.5, right: 1.5 },
         valign: 'middle',
       },
       headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
@@ -426,70 +442,74 @@ function renderSingleMinutePdf(
       },
     });
 
-    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 6;
-    const signX = pageW - marginX - 35;
+    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 5;
+    const signX = xEnd - 35;
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt);
+    doc.setFontSize(densePt);
     doc.text('TRƯỞNG ĐIỂM THI', signX, y, { align: 'center' });
     doc.setFont(PDF_FONT_FAMILY, 'italic');
-    doc.text('(Họ tên và chữ ký)', signX, y + 4.5, { align: 'center' });
+    doc.text('(Họ tên và chữ ký)', signX, y + 4.2, { align: 'center' });
     return;
   }
 
   if (tplId === 'M3') {
-    const marginX = 16;
-    const contentW = pageW - marginX * 2;
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M3', ctx.examName, ctx.siteName, 12, marginX, basePt);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M3', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, fullPt);
 
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt + 0.5);
-    doc.text('BIÊN BẢN XÁC NHẬN NIÊM PHONG BỘ ĐỀ THI', pageW / 2, y + 3, { align: 'center' });
-    y += 9;
+    doc.setFontSize(fullPt + 0.5);
+    doc.text('BIÊN BẢN XÁC NHẬN NIÊM PHONG BỘ ĐỀ THI', contentCenterX, y + 2.5, { align: 'center' });
+    y += 8.5;
 
-    doc.setFontSize(basePt);
-    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, pageW / 2, y, { align: 'center' });
+    doc.setFontSize(fullPt);
+    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, contentCenterX, y, { align: 'center' });
     y += 8;
 
     doc.setFont(PDF_FONT_FAMILY, 'normal');
-    const dots = '................................................................................................';
-    const lines = [
-      `Hồi: ...... giờ ...... ngày ${dp.day} tháng ${dp.month} năm ${dp.year}; tại phòng làm việc chung của Điểm thi.`,
-      `1. Họ và tên Cán bộ Coi thi: ....................................................................................`,
-      `    Đơn vị công tác: ${dots}`,
-      `2. Họ và tên Cán bộ Coi thi: ....................................................................................`,
-      `    Đơn vị công tác: ${dots}`,
-      `3. Họ và tên giám sát THI: ......................................................................................`,
-      `    Đơn vị công tác: ${dots}`,
-    ];
-    for (const line of lines) {
-      const wrapped = doc.splitTextToSize(line, contentW) as string[];
-      for (const seg of wrapped) {
-        doc.text(seg, marginX, y);
-        y += 7;
-      }
+    doc.setFontSize(fullPt);
+    const intro = `Hồi: ...... giờ ...... ngày ${dp.day} tháng ${dp.month} năm ${dp.year}; tại phòng làm việc chung của Điểm thi.`;
+    const wrappedIntro = doc.splitTextToSize(intro, contentW) as string[];
+    for (const seg of wrappedIntro) {
+      doc.text(seg, marginLeft, y);
+      y += 6.6;
     }
+
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: '1. Họ và tên Cán bộ Coi thi: ' }]);
+    y += 6.8;
+    drawPdfDottedLine(doc, marginLeft + 5, xEnd, y, fullPt, [{ label: 'Đơn vị công tác: ' }]);
+    y += 6.8;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: '2. Họ và tên Cán bộ Coi thi: ' }]);
+    y += 6.8;
+    drawPdfDottedLine(doc, marginLeft + 5, xEnd, y, fullPt, [{ label: 'Đơn vị công tác: ' }]);
+    y += 6.8;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: '3. Họ và tên giám sát thi: ' }]);
+    y += 6.8;
+    drawPdfDottedLine(doc, marginLeft + 5, xEnd, y, fullPt, [{ label: 'Đơn vị công tác: ' }]);
+    y += 7.5;
 
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.text('Xác nhận tình trạng niêm phong Gói đựng đề thi:', marginX, y);
-    y += 7;
-    doc.setFont(PDF_FONT_FAMILY, 'normal');
+    doc.setFontSize(fullPt);
+    doc.text('Xác nhận tình trạng niêm phong Gói đựng đề thi:', marginLeft, y);
+    y += 6.8;
     for (let i = 0; i < 3; i += 1) {
-      doc.text('.......................................................................................................................................', marginX, y);
-      y += 7;
+      drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: '' }]);
+      y += 6.8;
     }
 
-    y += 2;
-    doc.text('Họ tên, chữ ký của các thành viên chứng kiến:', marginX, y);
-    y += 7;
+    y += 1.5;
+    doc.setFont(PDF_FONT_FAMILY, 'normal');
+    doc.setFontSize(fullPt);
+    doc.text('Họ tên, chữ ký của các thành viên chứng kiến:', marginLeft, y);
+    y += 6.8;
     for (let i = 0; i < 3; i += 1) {
-      doc.text('.......................................................................................................................................', marginX, y);
-      y += 7;
+      drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: '' }]);
+      y += 6.8;
     }
 
     y += 4;
-    const signX = pageW - marginX - 36;
+    const signX = xEnd - 36;
     doc.setFont(PDF_FONT_FAMILY, 'italic');
-    doc.text(`Hà Nội, ngày ${dp.day} tháng ${dp.month} năm ${dp.year}`, signX, y, { align: 'center' });
+    doc.setFontSize(fullPt);
+    doc.text(`Ba Vì, ngày ${dp.day} tháng ${dp.month} năm ${dp.year}`, signX, y, { align: 'center' });
     doc.setFont(PDF_FONT_FAMILY, 'bold');
     doc.text('TRƯỞNG ĐIỂM THI', signX, y + 5, { align: 'center' });
     doc.setFont(PDF_FONT_FAMILY, 'italic');
@@ -498,47 +518,46 @@ function renderSingleMinutePdf(
   }
 
   if (tplId === 'M4') {
-    const marginX = 14;
-    const contentW = pageW - marginX * 2;
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M4', ctx.examName, ctx.siteName, 11, marginX, basePt);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M4', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, densePt);
 
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt + 0.5);
-    doc.text('BIÊN BẢN', pageW / 2, y + 1, { align: 'center' });
-    doc.text('GIAO ĐỀ THI CHO CÁN BỘ COI THI', pageW / 2, y + 6, { align: 'center' });
-    y += 11.5;
+    doc.setFontSize(densePt + 0.5);
+    doc.text('BIÊN BẢN', contentCenterX, y + 0.5, { align: 'center' });
+    doc.text('GIAO ĐỀ THI CHO CÁN BỘ COI THI', contentCenterX, y + 5, { align: 'center' });
+    y += 10;
 
-    doc.setFontSize(basePt);
-    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, pageW / 2, y, { align: 'center' });
-    y += 6.5;
+    doc.setFontSize(densePt);
+    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, contentCenterX, y, { align: 'center' });
+    y += 6;
 
+    const linePt = Math.min(densePt - 0.5, 10.2);
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, linePt, [
+      { label: 'Họ tên người giao: ', stopFraction: 0.46 },
+      { label: 'Chức vụ: ', stopFraction: 0.76 },
+      { label: 'Chữ ký: ', stopFraction: 1.0 },
+    ]);
+    y += 5.2;
     doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.setFontSize(9.8);
-    doc.text(
-      'Họ tên người giao: ......................................... Chức vụ: ...................... Chữ ký: ................',
-      marginX,
-      y
-    );
-    y += 5.5;
-    doc.text('Đã tiến hành giao đề thi cho các Cán bộ Coi thi ', marginX, y);
+    doc.setFontSize(linePt);
+    doc.text('Đã tiến hành giao đề thi cho các Cán bộ Coi thi ', marginLeft, y);
     const wIntro = doc.getTextWidth('Đã tiến hành giao đề thi cho các Cán bộ Coi thi ');
     doc.setFont(PDF_FONT_FAMILY, 'italic');
-    doc.text('(Cán bộ Coi thi ghi tình trạng niêm phong túi đề thi)', marginX + wIntro, y);
-    y += 4;
+    doc.text('(Cán bộ Coi thi ghi tình trạng niêm phong túi đề thi)', marginLeft + wIntro, y);
+    y += 3.5;
 
     autoTable(doc, {
       startY: y,
-      margin: { left: marginX, right: marginX, bottom: 14 },
-      head: [['TT', 'Phòng THI số', 'Họ tên người nhận', 'Số túi đề', 'Tình trạng niêm phong', 'Ký nhận']],
+      margin: { left: marginLeft, right: marginRight, bottom: bottomY + 6 },
+      head: [['TT', 'Phòng thi số', 'Họ tên người nhận', 'Số túi đề', 'Tình trạng niêm phong', 'Ký nhận']],
       body: Array.from({ length: 20 }, (_, i) => [String(i + 1), '', '', '', '', '']),
       theme: 'grid',
       styles: {
         font: PDF_FONT_FAMILY,
-        fontSize: 9.2,
+        fontSize: tablePt,
         textColor: [0, 0, 0],
         lineColor: [0, 0, 0],
         lineWidth: 0.2,
-        cellPadding: { top: 1.25, bottom: 1.25, left: 1.5, right: 1.5 },
+        cellPadding: { top: 1.05, bottom: 1.05, left: 1.5, right: 1.5 },
         valign: 'middle',
       },
       headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
@@ -552,47 +571,37 @@ function renderSingleMinutePdf(
       },
     });
 
-    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 6;
-    doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.setFontSize(9.8);
-    doc.text(
-      'Các hiện tượng đặc biệt (nếu có): ...............................................................................................',
-      marginX,
-      y
-    );
+    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 5.5;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, linePt, [
+      { label: 'Các hiện tượng đặc biệt (nếu có): ' },
+    ]);
     return;
   }
 
   if (tplId === 'M5') {
-    const marginX = 14;
-    const contentW = pageW - marginX * 2;
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M5', ctx.examName, ctx.siteName, 11, marginX, basePt);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M5', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, densePt);
 
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt + 0.5);
-    doc.text('BIÊN BẢN THU BÀI THI', pageW / 2, y + 1, { align: 'center' });
-    y += 6.5;
+    doc.setFontSize(densePt + 0.5);
+    doc.text('BIÊN BẢN THU BÀI THI', contentCenterX, y + 0.5, { align: 'center' });
+    y += 5.5;
 
-    doc.setFontSize(basePt);
-    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}     Môn thi: ${subjectText}`, pageW / 2, y, {
+    doc.setFontSize(densePt);
+    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}     Môn thi: ${subjectText}`, contentCenterX, y, {
       align: 'center',
     });
-    y += 6.5;
+    y += 6;
 
-    doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.setFontSize(9.8);
-    doc.text(
-      'Họ và tên người nhận bài thi: ................................................................................................',
-      marginX,
-      y
-    );
-    y += 5.5;
-    doc.text(
-      'Chức vụ Điểm thi: .......................................... Chữ ký: ..................................................',
-      marginX,
-      y
-    );
-    y += 4;
+    const linePt = Math.min(densePt - 0.5, 10.2);
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, linePt, [
+      { label: 'Họ và tên người nhận bài thi: ' },
+    ]);
+    y += 5.2;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, linePt, [
+      { label: 'Chức vụ Điểm thi: ', stopFraction: 0.54 },
+      { label: 'Chữ ký: ', stopFraction: 1.0 },
+    ]);
+    y += 3.5;
 
     const bodyRows: ({ content: string; rowSpan?: number } | string)[][] = [];
     for (let i = 0; i < 11; i += 1) {
@@ -609,17 +618,17 @@ function renderSingleMinutePdf(
 
     autoTable(doc, {
       startY: y,
-      margin: { left: marginX, right: marginX, bottom: 10 },
-      head: [['Phòng thi', 'Số đề thi thừa', 'Số bài THI', 'Số tờ giấy THI', 'Họ tên người nộp bài', 'Ký nộp']],
+      margin: { left: marginLeft, right: marginRight, bottom: bottomY },
+      head: [['Phòng thi', 'Số đề thi thừa', 'Số bài thi', 'Số tờ giấy thi', 'Họ tên người nộp bài', 'Ký nộp']],
       body: bodyRows,
       theme: 'grid',
       styles: {
         font: PDF_FONT_FAMILY,
-        fontSize: 9.2,
+        fontSize: tablePt,
         textColor: [0, 0, 0],
         lineColor: [0, 0, 0],
         lineWidth: 0.2,
-        cellPadding: { top: 1.25, bottom: 1.25, left: 1.5, right: 1.5 },
+        cellPadding: { top: 1.05, bottom: 1.05, left: 1.5, right: 1.5 },
         valign: 'middle',
       },
       headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
@@ -636,33 +645,38 @@ function renderSingleMinutePdf(
   }
 
   if (tplId === 'M6_M7') {
-    const marginX = 14;
+    const pt67 = fontSize === 14 ? 10.2 : 9.6;
+    const step67 = fontSize === 14 ? 5.1 : 4.9;
     // Top half: Mẫu M6
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M6', ctx.examName, ctx.siteName, 10, marginX, 9.8);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M6', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, pt67);
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(10.5);
-    doc.text('BIÊN BẢN', pageW / 2, y, { align: 'center' });
-    doc.text('Vi phạm của học sinh', pageW / 2, y + 4.5, { align: 'center' });
-    y += 10;
+    doc.setFontSize(pt67 + 0.5);
+    doc.text('BIÊN BẢN', contentCenterX, y - 0.5, { align: 'center' });
+    doc.text('Vi phạm của học sinh', contentCenterX, y + 3.8, { align: 'center' });
+    y += 8.8;
 
-    doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.setFontSize(9.8);
-    const m6Lines = [
-      `Hồi ...... giờ ...... ngày ${dp.full}, trong giờ thi môn: ${subjectText}`,
-      'Họ và tên học sinh vi phạm: ..........................................................................................................',
-      'Số báo danh: ......................................................., tại Phòng thi số: ...........................................',
-      'Hiện tượng: ....................................................................................................................................',
-      '.......................................................................................................................................................',
-      'Tài liệu thu được: .........................................................................................................................',
-      'Biện pháp đã giải quyết: ................................................................................................................',
-      'Đề nghị hình thức kỷ luật: ...........................................................................................................',
-    ];
-    for (const line of m6Lines) {
-      doc.text(line, marginX, y);
-      y += 5.4;
-    }
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, pt67, [
+      { label: `Hồi ...... giờ ...... ngày ${dp.full}, trong giờ thi môn: `, value: ctx.subjectName },
+    ]);
+    y += step67;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, pt67, [{ label: 'Họ và tên học sinh vi phạm: ' }]);
+    y += step67;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, pt67, [
+      { label: 'Số báo danh: ', stopFraction: 0.55 },
+      { label: ', tại Phòng thi số: ', stopFraction: 1.0 },
+    ]);
+    y += step67;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, pt67, [{ label: 'Hiện tượng: ' }]);
+    y += step67;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, pt67, [{ label: '' }]);
+    y += step67;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, pt67, [{ label: 'Tài liệu thu được: ' }]);
+    y += step67;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, pt67, [{ label: 'Biện pháp đã giải quyết: ' }]);
+    y += step67;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, pt67, [{ label: 'Đề nghị hình thức kỷ luật: ' }]);
+    y += step67 + 1;
 
-    y += 1.5;
     drawFourSignaturesPdf(
       doc,
       [
@@ -672,39 +686,42 @@ function renderSingleMinutePdf(
         { title: 'Giám sát Coi thi', subtitle: '(họ tên, chữ ký)' },
       ],
       y,
-      marginX,
-      9.4
+      marginLeft,
+      marginRight,
+      pt67 - 0.3
     );
 
     // Middle divider
-    const divY = Math.max(y + 20, pageH * 0.5);
+    const divY = Math.max(y + 13, 146);
     doc.setLineWidth(0.35);
-    doc.line(marginX, divY, pageW - marginX, divY);
+    doc.line(marginLeft, divY, xEnd, divY);
 
     // Bottom half: Mẫu M7
-    let y2 = drawMinutesPdfHeader(doc, 'Mẫu M7', ctx.examName, ctx.siteName, divY + 5, marginX, 9.8);
+    let y2 = drawMinutesPdfHeader(doc, 'Mẫu M7', ctx.examName, ctx.siteName, divY + 4.5, marginLeft, marginRight, pt67);
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(10.5);
-    doc.text('BIÊN BẢN', pageW / 2, y2, { align: 'center' });
-    doc.text('Vi phạm của cán bộ làm thi', pageW / 2, y2 + 4.5, { align: 'center' });
-    y2 += 10;
+    doc.setFontSize(pt67 + 0.5);
+    doc.text('BIÊN BẢN', contentCenterX, y2 - 0.5, { align: 'center' });
+    doc.text('Vi phạm của cán bộ làm thi', contentCenterX, y2 + 3.8, { align: 'center' });
+    y2 += 9;
 
-    doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.setFontSize(9.8);
-    const m7Lines = [
-      `Hồi ...... giờ ...... ngày ${dp.full}, trong giờ thi môn: ${subjectText}`,
-      'Họ và tên người vi phạm quy chế thi: ..........................................................................................',
-      'Chức vụ, nơi công tác: ...................................................., Chức vụ trong Điểm thi: ......................',
-      'Hiện tượng vi phạm: .....................................................................................................................',
-      'Biện pháp đã giải quyết: ................................................................................................................',
-      'Đề nghị hình thức kỷ luật: ...........................................................................................................',
-    ];
-    for (const line of m7Lines) {
-      doc.text(line, marginX, y2);
-      y2 += 5.8;
-    }
+    drawPdfDottedLine(doc, marginLeft, xEnd, y2, pt67, [
+      { label: `Hồi ...... giờ ...... ngày ${dp.full}, trong giờ thi môn: `, value: ctx.subjectName },
+    ]);
+    y2 += step67 + 0.4;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y2, pt67, [{ label: 'Họ và tên người vi phạm quy chế thi: ' }]);
+    y2 += step67 + 0.4;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y2, pt67, [
+      { label: 'Chức vụ, nơi công tác: ', stopFraction: 0.56 },
+      { label: ', Chức vụ trong Điểm thi: ', stopFraction: 1.0 },
+    ]);
+    y2 += step67 + 0.4;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y2, pt67, [{ label: 'Hiện tượng vi phạm: ' }]);
+    y2 += step67 + 0.4;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y2, pt67, [{ label: 'Biện pháp đã giải quyết: ' }]);
+    y2 += step67 + 0.4;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y2, pt67, [{ label: 'Đề nghị hình thức kỷ luật: ' }]);
+    y2 += step67 + 1.5;
 
-    y2 += 2;
     drawFourSignaturesPdf(
       doc,
       [
@@ -714,45 +731,47 @@ function renderSingleMinutePdf(
         { title: 'Trưởng điểm thi', subtitle: '(họ tên, ký và đóng dấu)' },
       ],
       y2,
-      marginX,
-      9.4
+      marginLeft,
+      marginRight,
+      pt67 - 0.3
     );
     return;
   }
 
   if (tplId === 'M8') {
-    const marginX = 16;
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M8', ctx.examName, ctx.siteName, 12, marginX, basePt);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M8', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, fullPt);
 
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt + 0.5);
-    doc.text('BIÊN BẢN', pageW / 2, y + 2, { align: 'center' });
-    doc.text('Về sự việc bất thường xảy ra trong Phòng thi', pageW / 2, y + 7.5, { align: 'center' });
-    y += 15;
+    doc.setFontSize(fullPt + 0.5);
+    doc.text('BIÊN BẢN', contentCenterX, y + 1.5, { align: 'center' });
+    doc.text('Về sự việc bất thường xảy ra trong phòng thi', contentCenterX, y + 7, { align: 'center' });
+    y += 14;
 
     doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.setFontSize(basePt);
-    doc.text(`Hồi ............ giờ ........... phút ngày ${dp.day} tháng ${dp.month} năm ${dp.year}.`, marginX, y);
-    y += 7;
-    doc.text(`Trong giờ THI môn: ${subjectText}          Phòng thi số: ..................`, marginX, y);
-    y += 7;
-    doc.text('đã xảy ra sự việc như sau: ......................................................................................................', marginX, y);
-    y += 6.8;
-    const dotFull = '.......................................................................................................................................';
+    doc.setFontSize(fullPt);
+    doc.text(`Hồi ............ giờ ........... phút ngày ${dp.day} tháng ${dp.month} năm ${dp.year}.`, marginLeft, y);
+    y += 6.6;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [
+      { label: 'Trong giờ thi môn: ', value: ctx.subjectName, stopFraction: 0.58 },
+      { label: 'Phòng thi số: ', stopFraction: 1.0 },
+    ]);
+    y += 6.6;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: 'đã xảy ra sự việc như sau: ' }]);
+    y += 6.3;
     for (let i = 0; i < 7; i += 1) {
-      doc.text(dotFull, marginX, y);
-      y += 6.8;
+      drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: '' }]);
+      y += 6.3;
     }
 
     y += 1;
-    doc.text('Biện pháp đã giải quyết: ..........................................................................................................', marginX, y);
-    y += 6.8;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: 'Biện pháp đã giải quyết: ' }]);
+    y += 6.3;
     for (let i = 0; i < 10; i += 1) {
-      doc.text(dotFull, marginX, y);
-      y += 6.8;
+      drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: '' }]);
+      y += 6.3;
     }
 
-    y += 4;
+    y += 3.5;
     drawFourSignaturesPdf(
       doc,
       [
@@ -762,62 +781,69 @@ function renderSingleMinutePdf(
         { title: 'Trưởng Điểm thi', subtitle: '(họ tên, chữ ký)' },
       ],
       y,
-      marginX,
-      10
+      marginLeft,
+      marginRight,
+      Math.min(fullPt, 11.5)
     );
     return;
   }
 
   if (tplId === 'M9') {
-    const marginX = 16;
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M9', ctx.examName, ctx.siteName, 12, marginX, basePt);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M9', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, fullPt);
 
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt + 0.5);
-    doc.text('BIÊN BẢN XÁC NHẬN', pageW / 2, y + 3, { align: 'center' });
-    doc.text('NIÊM PHONG TÚI ĐỀ THI', pageW / 2, y + 8.5, { align: 'center' });
+    doc.setFontSize(fullPt + 0.5);
+    doc.text('BIÊN BẢN XÁC NHẬN', contentCenterX, y + 2, { align: 'center' });
+    doc.text('NIÊM PHONG TÚI ĐỀ THI', contentCenterX, y + 7.5, { align: 'center' });
     doc.setFont(PDF_FONT_FAMILY, 'italic');
-    doc.setFontSize(basePt);
-    doc.text('(dùng tại Phòng thi)', pageW / 2, y + 13.5, { align: 'center' });
-    y += 20;
+    doc.setFontSize(fullPt);
+    doc.text('(dùng tại Phòng thi)', contentCenterX, y + 12.5, { align: 'center' });
+    y += 18.5;
 
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, pageW / 2, y, { align: 'center' });
-    y += 8;
-
-    const metaX = marginX + 26;
-    doc.text(`Môn thi: ${subjectText}`, metaX, y);
-    y += 7;
-    doc.text('Phòng thi số: .....................................................', metaX, y);
-    y += 8;
-
-    doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.text(`Hồi: ......... giờ ...... ngày ${dp.day} tháng ${dp.month} năm ${dp.year};`, marginX, y);
+    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, contentCenterX, y, { align: 'center' });
     y += 7.5;
 
-    doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.text('Xác nhận tình trạng niêm phong túi đề thi:', marginX, y);
+    const metaX = marginLeft + 24;
+    drawPdfDottedLine(doc, metaX, xEnd, y, fullPt, [
+      { label: 'Môn thi: ', value: ctx.subjectName, bold: true },
+    ]);
     y += 7;
+    drawPdfDottedLine(doc, metaX, xEnd, y, fullPt, [{ label: 'Phòng thi số: ', bold: true }]);
+    y += 7.5;
+
     doc.setFont(PDF_FONT_FAMILY, 'normal');
-    const dotFull = '.......................................................................................................................................';
+    doc.setFontSize(fullPt);
+    doc.text(`Hồi: ......... giờ ...... ngày ${dp.day} tháng ${dp.month} năm ${dp.year};`, marginLeft, y);
+    y += 7;
+
+    doc.setFont(PDF_FONT_FAMILY, 'bold');
+    doc.text('Xác nhận tình trạng niêm phong túi đề thi:', marginLeft, y);
+    y += 6.8;
     for (let i = 0; i < 3; i += 1) {
-      doc.text(dotFull, marginX, y);
-      y += 7;
+      drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: '' }]);
+      y += 6.8;
     }
 
-    y += 2;
+    y += 1.5;
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.text('Họ tên, chữ ký của các học sinh chứng kiến:', marginX, y);
+    doc.setFontSize(fullPt);
+    doc.text('Họ tên, chữ ký của các học sinh chứng kiến:', marginLeft, y);
+    y += 7;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: '1. Họ và tên học sinh thứ nhất: ' }]);
+    y += 7;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [
+      { label: 'Số báo danh: ', stopFraction: 0.46 },
+      { label: 'chữ ký: ', stopFraction: 1.0 },
+    ]);
     y += 7.5;
-    doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.text('1. Họ và tên học sinh thứ nhất: ..........................................................................................', marginX, y);
-    y += 7.5;
-    doc.text('Số báo danh: ..................................... chữ ký: ....................................................................', marginX, y);
-    y += 8;
-    doc.text('2. Họ và tên học sinh thứ hai: ............................................................................................', marginX, y);
-    y += 7.5;
-    doc.text('Số báo danh: ..................................... chữ ký: ....................................................................', marginX, y);
-    y += 12;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [{ label: '2. Họ và tên học sinh thứ hai: ' }]);
+    y += 7;
+    drawPdfDottedLine(doc, marginLeft, xEnd, y, fullPt, [
+      { label: 'Số báo danh: ', stopFraction: 0.46 },
+      { label: 'chữ ký: ', stopFraction: 1.0 },
+    ]);
+    y += 10.5;
 
     drawFourSignaturesPdf(
       doc,
@@ -826,30 +852,29 @@ function renderSingleMinutePdf(
         { title: 'CÁN BỘ COI THI SỐ 2', subtitle: '(Họ tên và chữ ký)' },
       ],
       y,
-      marginX,
-      basePt
+      marginLeft,
+      marginRight,
+      fullPt
     );
     return;
   }
 
   if (tplId === 'M10') {
-    const marginX = 14;
-    const contentW = pageW - marginX * 2;
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M10', ctx.examName, ctx.siteName, 10, marginX, basePt);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M10', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, densePt);
 
-    const rightCenterX = marginX + contentW * 0.72;
-    doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.setFontSize(basePt);
+    const rightCenterX = marginLeft + contentW * 0.72;
+    doc.setFont(PDF_FONT_FAMILY, 'bold');
+    doc.setFontSize(densePt);
     doc.text('BIÊN BẢN NIÊM PHONG, MỞ NIÊM PHONG', rightCenterX, y - 1, { align: 'center' });
-    doc.text('TỦ ĐỰNG ĐỀ THI, BÀI THI', rightCenterX, y + 4, { align: 'center' });
-    y += 8;
+    doc.text('TỦ ĐỰNG ĐỀ THI, BÀI THI', rightCenterX, y + 3.8, { align: 'center' });
+    y += 7;
 
     const noteText =
       'Sau khi mở niêm phong tủ đã tiến hành niêm phong lại vào hồi ............... cùng ngày.';
 
     autoTable(doc, {
       startY: y,
-      margin: { left: marginX, right: marginX, bottom: 18 },
+      margin: { left: marginLeft, right: marginRight, bottom: bottomY + 10 },
       head: [
         [
           'Ngày tháng',
@@ -864,11 +889,11 @@ function renderSingleMinutePdf(
       theme: 'grid',
       styles: {
         font: PDF_FONT_FAMILY,
-        fontSize: 9.2,
+        fontSize: tablePt,
         textColor: [0, 0, 0],
         lineColor: [0, 0, 0],
         lineWidth: 0.2,
-        cellPadding: { top: 2.2, bottom: 2.2, left: 2, right: 2 },
+        cellPadding: { top: 1.6, bottom: 1.6, left: 1.8, right: 1.8 },
         valign: 'middle',
       },
       headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
@@ -883,31 +908,29 @@ function renderSingleMinutePdf(
       rowPageBreak: 'avoid',
     });
 
-    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 6;
-    const signX = pageW - marginX - 42;
+    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 5;
+    const signX = xEnd - 42;
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt);
+    doc.setFontSize(densePt);
     doc.text('TRƯỞNG ĐIỂM THI', signX, y, { align: 'center' });
     doc.setFont(PDF_FONT_FAMILY, 'italic');
-    doc.text('(Ký và ghi rõ họ tên)', signX, y + 4.5, { align: 'center' });
+    doc.text('(Ký và ghi rõ họ tên)', signX, y + 4.2, { align: 'center' });
     return;
   }
 
   if (tplId === 'M11') {
-    const marginX = 14;
-    const contentW = pageW - marginX * 2;
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M11', ctx.examName, ctx.siteName, 10, marginX, basePt);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M11', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, densePt);
 
-    const rightCenterX = marginX + contentW * 0.72;
-    doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.setFontSize(basePt);
+    const rightCenterX = marginLeft + contentW * 0.72;
+    doc.setFont(PDF_FONT_FAMILY, 'bold');
+    doc.setFontSize(densePt);
     doc.text('BIÊN BẢN TRỰC', rightCenterX, y - 1, { align: 'center' });
-    doc.text('BẢO MẬT ĐỀ THI, BÀI THI', rightCenterX, y + 4, { align: 'center' });
-    y += 8;
+    doc.text('BẢO MẬT ĐỀ THI, BÀI THI', rightCenterX, y + 3.8, { align: 'center' });
+    y += 7;
 
     autoTable(doc, {
       startY: y,
-      margin: { left: marginX, right: marginX, bottom: 20 },
+      margin: { left: marginLeft, right: marginRight, bottom: bottomY + 10 },
       head: [
         [
           'Ngày',
@@ -922,11 +945,11 @@ function renderSingleMinutePdf(
       theme: 'grid',
       styles: {
         font: PDF_FONT_FAMILY,
-        fontSize: 9.2,
+        fontSize: tablePt,
         textColor: [0, 0, 0],
         lineColor: [0, 0, 0],
         lineWidth: 0.2,
-        cellPadding: { top: 1.6, bottom: 1.6, left: 2, right: 2 },
+        cellPadding: { top: 1.25, bottom: 1.25, left: 1.8, right: 1.8 },
         valign: 'middle',
       },
       headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
@@ -941,44 +964,42 @@ function renderSingleMinutePdf(
       rowPageBreak: 'avoid',
     });
 
-    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
-    const signX = pageW - marginX - 42;
+    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 5.5;
+    const signX = xEnd - 42;
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt);
+    doc.setFontSize(densePt);
     doc.text('TRƯỞNG ĐIỂM THI', signX, y, { align: 'center' });
     doc.setFont(PDF_FONT_FAMILY, 'italic');
-    doc.text('(ký và ghi rõ họ tên)', signX, y + 4.5, { align: 'center' });
+    doc.text('(ký và ghi rõ họ tên)', signX, y + 4.2, { align: 'center' });
     return;
   }
 
   if (tplId === 'M12') {
-    const marginX = 16;
-    const contentW = pageW - marginX * 2;
-    let y = drawMinutesPdfHeader(doc, 'Mẫu M12', ctx.examName, ctx.siteName, 12, marginX, basePt);
+    let y = drawMinutesPdfHeader(doc, 'Mẫu M12', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, fullPt);
 
     doc.setFont(PDF_FONT_FAMILY, 'bold');
-    doc.setFontSize(basePt + 0.5);
-    doc.text('DANH SÁCH HỌC SINH VI PHẠM', pageW / 2, y + 4, { align: 'center' });
-    doc.text('BỊ HUỶ KẾT QUẢ BÀI THI', pageW / 2, y + 9.5, { align: 'center' });
-    y += 16;
+    doc.setFontSize(fullPt + 0.5);
+    doc.text('DANH SÁCH HỌC SINH VI PHẠM', contentCenterX, y + 3.5, { align: 'center' });
+    doc.text('BỊ HUỶ KẾT QUẢ BÀI THI', contentCenterX, y + 9, { align: 'center' });
+    y += 15;
 
-    doc.setFontSize(basePt);
-    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, pageW / 2, y, { align: 'center' });
+    doc.setFontSize(fullPt);
+    doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, contentCenterX, y, { align: 'center' });
     y += 6;
 
     autoTable(doc, {
       startY: y,
-      margin: { left: marginX, right: marginX, bottom: 25 },
+      margin: { left: marginLeft, right: marginRight, bottom: bottomY + 15 },
       head: [['TT', 'Phòng thi', 'SBD', 'Họ và tên', 'Ngày sinh', 'Ghi chú']],
       body: Array.from({ length: 5 }, (_, i) => [String(i + 1), '', '', '', '', '']),
       theme: 'grid',
       styles: {
         font: PDF_FONT_FAMILY,
-        fontSize: 10,
+        fontSize: Math.min(fullPt - 1.5, 11.5),
         textColor: [0, 0, 0],
         lineColor: [0, 0, 0],
         lineWidth: 0.2,
-        cellPadding: { top: 2.3, bottom: 2.3, left: 2, right: 2 },
+        cellPadding: { top: 2.2, bottom: 2.2, left: 2, right: 2 },
         valign: 'middle',
       },
       headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
@@ -994,8 +1015,8 @@ function renderSingleMinutePdf(
 
     y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
     doc.setFont(PDF_FONT_FAMILY, 'normal');
-    doc.setFontSize(basePt);
-    doc.text('Danh sách này có .............. học sinh.', marginX + 10, y);
+    doc.setFontSize(fullPt);
+    doc.text('Danh sách này có .............. học sinh.', marginLeft + 8, y);
 
     y += 10;
     drawFourSignaturesPdf(
@@ -1005,39 +1026,38 @@ function renderSingleMinutePdf(
         { title: 'TRƯỞNG ĐIỂM THI', subtitle: '(Ký và ghi rõ họ tên)' },
       ],
       y,
-      marginX,
-      basePt
+      marginLeft,
+      marginRight,
+      fullPt
     );
     return;
   }
 
   // M13
-  const marginX = 16;
-  const contentW = pageW - marginX * 2;
-  let y = drawMinutesPdfHeader(doc, 'Mẫu M13', ctx.examName, ctx.siteName, 12, marginX, basePt);
+  let y = drawMinutesPdfHeader(doc, 'Mẫu M13', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, fullPt);
 
   doc.setFont(PDF_FONT_FAMILY, 'bold');
-  doc.setFontSize(basePt + 0.5);
-  doc.text('DANH SÁCH HỌC SINH VẮNG THI', pageW / 2, y + 4, { align: 'center' });
-  y += 10.5;
+  doc.setFontSize(fullPt + 0.5);
+  doc.text('DANH SÁCH HỌC SINH VẮNG THI', contentCenterX, y + 3.5, { align: 'center' });
+  y += 9.5;
 
-  doc.setFontSize(basePt);
-  doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, pageW / 2, y, { align: 'center' });
+  doc.setFontSize(fullPt);
+  doc.text(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, contentCenterX, y, { align: 'center' });
   y += 6;
 
   autoTable(doc, {
     startY: y,
-    margin: { left: marginX, right: marginX, bottom: 25 },
+    margin: { left: marginLeft, right: marginRight, bottom: bottomY + 15 },
     head: [['TT', 'Môn', 'Phòng thi', 'SBD', 'Họ và tên', 'Ngày sinh', 'Lý do vắng thi']],
     body: Array.from({ length: 10 }, (_, i) => [String(i + 1), '', '', '', '', '', '']),
     theme: 'grid',
     styles: {
       font: PDF_FONT_FAMILY,
-      fontSize: 9.8,
+      fontSize: Math.min(fullPt - 2, 11),
       textColor: [0, 0, 0],
       lineColor: [0, 0, 0],
       lineWidth: 0.2,
-      cellPadding: { top: 2.1, bottom: 2.1, left: 1.8, right: 1.8 },
+      cellPadding: { top: 2.0, bottom: 2.0, left: 1.8, right: 1.8 },
       valign: 'middle',
     },
     headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', halign: 'center' },
@@ -1054,8 +1074,8 @@ function renderSingleMinutePdf(
 
   y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
   doc.setFont(PDF_FONT_FAMILY, 'normal');
-  doc.setFontSize(basePt);
-  doc.text('Danh sách này có .............. học sinh.', marginX + 10, y);
+  doc.setFontSize(fullPt);
+  doc.text('Danh sách này có .............. học sinh.', marginLeft + 8, y);
 
   y += 10;
   drawFourSignaturesPdf(
@@ -1065,8 +1085,9 @@ function renderSingleMinutePdf(
       { title: 'TRƯỞNG ĐIỂM THI', subtitle: '(Ký và ghi rõ họ tên)' },
     ],
     y,
-    marginX,
-    basePt
+    marginLeft,
+    marginRight,
+    fullPt
   );
 }
 
@@ -1291,14 +1312,16 @@ function buildMinuteSectionDocx(
 ) {
   const meta = EXAM_MINUTES_TEMPLATES.find((t) => t.id === tplId)!;
   const isLandscape = meta.orientation === 'landscape';
-  const marginXMm = isLandscape ? 12 : 14;
-  const marginYMm = isLandscape ? 9 : 10;
   const pageWidthMm = isLandscape ? 297 : 210;
-  const contentWidthDxa = convertMillimetersToTwip(pageWidthMm - marginXMm * 2);
+  const contentWidthDxa = convertMillimetersToTwip(
+    pageWidthMm - A4_STD_MARGINS_MM.left - A4_STD_MARGINS_MM.right
+  );
 
   const dp = extractDatePartsVN(ctx.examDate);
   const subjectText = ctx.subjectName || '........................';
-  const basePt = fontSize === 14 ? 11.5 : 11;
+  const fullPt = fontSize === 14 ? 14 : 13;
+  const densePt = fontSize === 14 ? 12 : 11;
+  const tablePt = fontSize === 14 ? 9.6 : 9.2;
 
   const sectionProps = {
     page: {
@@ -1308,10 +1331,10 @@ function buildMinuteSectionDocx(
         orientation: isLandscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
       },
       margin: {
-        top: convertMillimetersToTwip(marginYMm),
-        bottom: convertMillimetersToTwip(marginYMm),
-        left: convertMillimetersToTwip(marginXMm),
-        right: convertMillimetersToTwip(marginXMm),
+        top: convertMillimetersToTwip(A4_STD_MARGINS_MM.top),
+        bottom: convertMillimetersToTwip(A4_STD_MARGINS_MM.bottom),
+        left: convertMillimetersToTwip(A4_STD_MARGINS_MM.left),
+        right: convertMillimetersToTwip(A4_STD_MARGINS_MM.right),
       },
     },
   };
@@ -1320,81 +1343,83 @@ function buildMinuteSectionDocx(
 
   if (tplId === 'M1') {
     children = [
-      ...buildMinutesDocxHeader('Mẫu M1', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M1', ctx.examName, ctx.siteName, contentWidthDxa, densePt),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 120, after: 100 },
-        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, basePt, { bold: true })],
+        spacing: { before: 90, after: 80 },
+        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, densePt, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 40, after: 80 },
-        children: [makeRun('DANH SÁCH CÁN BỘ COI THI VẮNG MẶT', basePt, { bold: true })],
+        spacing: { before: 30, after: 65 },
+        children: [makeRun('DANH SÁCH CÁN BỘ COI THI VẮNG MẶT', densePt, { bold: true })],
       }),
       buildDocxTableGrid(
         ['TT', 'Họ và tên', 'Đơn vị công tác', 'Lý do vắng'],
         Array.from({ length: 10 }, (_, i) => [`${i + 1}.`, '', '', '']),
         [0.08, 0.3, 0.31, 0.31],
         contentWidthDxa,
-        9.5,
-        36,
+        tablePt,
+        28,
         [0]
       ),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 140, after: 80 },
-        children: [makeRun('DANH SÁCH CÁN BỘ COI THI ĐƯỢC BỔ SUNG', basePt, { bold: true })],
+        spacing: { before: 110, after: 65 },
+        children: [makeRun('DANH SÁCH CÁN BỘ COI THI ĐƯỢC BỔ SUNG', densePt, { bold: true })],
       }),
       buildDocxTableGrid(
         ['TT', 'Họ và tên', 'Đơn vị công tác', 'Ghi chú'],
         Array.from({ length: 10 }, (_, i) => [`${i + 1}.`, '', '', '']),
         [0.08, 0.3, 0.31, 0.31],
         contentWidthDxa,
-        9.5,
-        36,
+        tablePt,
+        28,
         [0]
       ),
       new Paragraph({
-        spacing: { before: 90, after: 0 },
+        spacing: { before: 80, after: 0 },
         children: [
-          makeRun('Ghi chú: ', 9.5, { bold: true }),
-          makeRun('chỉ ghi những biến động về Cán bộ Coi thi so với buổi thi trước', 9.5, { italics: true }),
+          makeRun('Ghi chú: ', tablePt, { bold: true }),
+          makeRun('chỉ ghi những biến động về Cán bộ Coi thi so với buổi thi trước', tablePt, { italics: true }),
         ],
       }),
     ];
   } else if (tplId === 'M2') {
     children = [
-      ...buildMinutesDocxHeader('Mẫu M2', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M2', ctx.examName, ctx.siteName, contentWidthDxa, densePt),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 120, after: 20 },
-        children: [makeRun('BIÊN BẢN PHÂN CÔNG COI THI, GIÁM SÁT', basePt + 0.5, { bold: true })],
-      }),
-      new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 90 },
-        children: [makeRun('VÀ CÁCH ĐÁNH SỐ BÁO DANH TRONG PHÒNG THI', basePt + 0.5, { bold: true })],
+        spacing: { before: 90, after: 15 },
+        children: [makeRun('BIÊN BẢN PHÂN CÔNG COI THI, GIÁM SÁT', densePt + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 90 },
-        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, basePt, { bold: true })],
-      }),
-      new Paragraph({
-        spacing: { before: 0, after: 50 },
-        children: [makeRun('1. Cách đánh số báo danh: Cách ......', basePt)],
-      }),
-      new Paragraph({
         spacing: { before: 0, after: 70 },
-        children: [makeRun('2. Coi thi, Giám sát:', basePt)],
+        children: [makeRun('VÀ CÁCH ĐÁNH SỐ BÁO DANH TRONG PHÒNG THI', densePt + 0.5, { bold: true })],
+      }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 0, after: 70 },
+        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, densePt, { bold: true })],
+      }),
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        densePt - 0.5,
+        [{ label: '1. Cách đánh số báo danh: Cách ' }],
+        { afterDxa: 40 }
+      ),
+      new Paragraph({
+        spacing: { before: 0, after: 55 },
+        children: [makeRun('2. Coi thi, Giám sát:', densePt - 0.5)],
       }),
       buildDocxTableGrid(
         ['TT', 'Phòng thi số', 'Họ tên Cán bộ Coi thi 1', 'Họ tên Cán bộ Coi thi 2', 'Họ tên Giám sát'],
         Array.from({ length: 20 }, (_, i) => [String(i + 1), '', '', '', '']),
         [0.07, 0.12, 0.28, 0.28, 0.25],
         contentWidthDxa,
-        9.5,
-        24,
+        tablePt,
+        19,
         [0, 1]
       ),
       buildDocxSignaturesRow(
@@ -1403,136 +1428,127 @@ function buildMinuteSectionDocx(
           { title: 'TRƯỞNG ĐIỂM THI', subtitle: '(Họ tên và chữ ký)' },
         ],
         contentWidthDxa,
-        basePt,
-        120
+        densePt,
+        90
       ),
     ];
   } else if (tplId === 'M3') {
-    const dots = '...................................................................................................................';
     children = [
-      ...buildMinutesDocxHeader('Mẫu M3', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M3', ctx.examName, ctx.siteName, contentWidthDxa, fullPt),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 160, after: 80 },
-        children: [makeRun('BIÊN BẢN XÁC NHẬN NIÊM PHONG BỘ ĐỀ THI', basePt + 0.5, { bold: true })],
+        spacing: { before: 120, after: 60 },
+        children: [makeRun('BIÊN BẢN XÁC NHẬN NIÊM PHONG BỘ ĐỀ THI', fullPt + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 140 },
-        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, basePt, { bold: true })],
-      }),
-      new Paragraph({
         spacing: { before: 0, after: 110 },
+        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, fullPt, { bold: true })],
+      }),
+      new Paragraph({
+        spacing: { before: 0, after: 85 },
         children: [
           makeRun(
             `Hồi: ...... giờ ...... ngày ${dp.day} tháng ${dp.month} năm ${dp.year}; tại phòng làm việc chung của Điểm thi.`,
-            basePt
+            fullPt
           ),
         ],
       }),
-      ...[
-        '1. Họ và tên Cán bộ Coi thi: ....................................................................................',
-        `   Đơn vị công tác: ${dots}`,
-        '2. Họ và tên Cán bộ Coi thi: ....................................................................................',
-        `   Đơn vị công tác: ${dots}`,
-        '3. Họ và tên giám sát THI: ......................................................................................',
-        `   Đơn vị công tác: ${dots}`,
-      ].map(
-        (line) =>
-          new Paragraph({
-            spacing: { before: 0, after: 100 },
-            children: [makeRun(line, basePt)],
-          })
+      makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: '1. Họ và tên Cán bộ Coi thi: ' }], { afterDxa: 80 }),
+      makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: 'Đơn vị công tác: ' }], {
+        indentLeftDxa: 280,
+        afterDxa: 80,
+      }),
+      makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: '2. Họ và tên Cán bộ Coi thi: ' }], { afterDxa: 80 }),
+      makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: 'Đơn vị công tác: ' }], {
+        indentLeftDxa: 280,
+        afterDxa: 80,
+      }),
+      makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: '3. Họ và tên giám sát thi: ' }], { afterDxa: 80 }),
+      makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: 'Đơn vị công tác: ' }], {
+        indentLeftDxa: 280,
+        afterDxa: 80,
+      }),
+      new Paragraph({
+        spacing: { before: 40, after: 75 },
+        children: [makeRun('Xác nhận tình trạng niêm phong Gói đựng đề thi:', fullPt, { bold: true })],
+      }),
+      ...[0, 1, 2].map(() =>
+        makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: '' }], { afterDxa: 80 })
       ),
       new Paragraph({
-        spacing: { before: 60, after: 90 },
-        children: [makeRun('Xác nhận tình trạng niêm phong Gói đựng đề thi:', basePt, { bold: true })],
+        spacing: { before: 40, after: 75 },
+        children: [makeRun('Họ tên, chữ ký của các thành viên chứng kiến:', fullPt)],
       }),
-      ...[0, 1, 2].map(
-        () =>
-          new Paragraph({
-            spacing: { before: 0, after: 100 },
-            children: [makeRun(dots, basePt)],
-          })
-      ),
-      new Paragraph({
-        spacing: { before: 60, after: 90 },
-        children: [makeRun('Họ tên, chữ ký của các thành viên chứng kiến:', basePt)],
-      }),
-      ...[0, 1, 2].map(
-        () =>
-          new Paragraph({
-            spacing: { before: 0, after: 100 },
-            children: [makeRun(dots, basePt)],
-          })
+      ...[0, 1, 2].map(() =>
+        makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: '' }], { afterDxa: 80 })
       ),
       buildDocxSignaturesRow(
         [
           { title: '', subtitle: '' },
           {
-            title: `Hà Nội, ngày ${dp.day} tháng ${dp.month} năm ${dp.year}`,
+            title: `Ba Vì, ngày ${dp.day} tháng ${dp.month} năm ${dp.year}`,
             titleItalics: true,
             extraLine: 'TRƯỞNG ĐIỂM THI',
             subtitle: '(Họ tên và chữ ký)',
           },
         ],
         contentWidthDxa,
-        basePt,
-        140
+        fullPt,
+        100
       ),
     ];
   } else if (tplId === 'M4') {
+    const linePt = Math.min(densePt - 0.5, 10.5);
     children = [
-      ...buildMinutesDocxHeader('Mẫu M4', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M4', ctx.examName, ctx.siteName, contentWidthDxa, densePt),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 120, after: 20 },
-        children: [makeRun('BIÊN BẢN', basePt + 0.5, { bold: true })],
-      }),
-      new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 80 },
-        children: [makeRun('GIAO ĐỀ THI CHO CÁN BỘ COI THI', basePt + 0.5, { bold: true })],
+        spacing: { before: 90, after: 15 },
+        children: [makeRun('BIÊN BẢN', densePt + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 90 },
-        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, basePt, { bold: true })],
+        spacing: { before: 0, after: 65 },
+        children: [makeRun('GIAO ĐỀ THI CHO CÁN BỘ COI THI', densePt + 0.5, { bold: true })],
       }),
       new Paragraph({
-        spacing: { before: 0, after: 60 },
-        children: [
-          makeRun(
-            'Họ tên người giao: ......................................... Chức vụ: ...................... Chữ ký: ................',
-            9.8
-          ),
-        ],
-      }),
-      new Paragraph({
+        alignment: AlignmentType.CENTER,
         spacing: { before: 0, after: 70 },
+        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, densePt, { bold: true })],
+      }),
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        linePt,
+        [
+          { label: 'Họ tên người giao: ', stopFraction: 0.46 },
+          { label: 'Chức vụ: ', stopFraction: 0.76 },
+          { label: 'Chữ ký: ', stopFraction: 1.0 },
+        ],
+        { afterDxa: 45 }
+      ),
+      new Paragraph({
+        spacing: { before: 0, after: 55 },
         children: [
-          makeRun('Đã tiến hành giao đề thi cho các Cán bộ Coi thi ', 9.8),
-          makeRun('(Cán bộ Coi thi ghi tình trạng niêm phong túi đề thi)', 9.8, { italics: true }),
+          makeRun('Đã tiến hành giao đề thi cho các Cán bộ Coi thi ', linePt),
+          makeRun('(Cán bộ Coi thi ghi tình trạng niêm phong túi đề thi)', linePt, { italics: true }),
         ],
       }),
       buildDocxTableGrid(
-        ['TT', 'Phòng THI số', 'Họ tên người nhận', 'Số túi đề', 'Tình trạng niêm phong', 'Ký nhận'],
+        ['TT', 'Phòng thi số', 'Họ tên người nhận', 'Số túi đề', 'Tình trạng niêm phong', 'Ký nhận'],
         Array.from({ length: 20 }, (_, i) => [String(i + 1), '', '', '', '', '']),
         [0.06, 0.11, 0.31, 0.11, 0.24, 0.17],
         contentWidthDxa,
-        9.2,
-        24,
+        tablePt,
+        19,
         [0, 1, 3]
       ),
-      new Paragraph({
-        spacing: { before: 100, after: 0 },
-        children: [
-          makeRun(
-            'Các hiện tượng đặc biệt (nếu có): ...............................................................................................',
-            9.8
-          ),
-        ],
-      }),
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        linePt,
+        [{ label: 'Các hiện tượng đặc biệt (nếu có): ' }],
+        { beforeDxa: 80, afterDxa: 0 }
+      ),
     ];
   } else if (tplId === 'M5') {
     const weights = [0.1, 0.1, 0.1, 0.1, 0.42, 0.18];
@@ -1546,16 +1562,16 @@ function buildMinuteSectionDocx(
         children: [
           'Phòng thi',
           'Số đề thi thừa',
-          'Số bài THI',
-          'Số tờ giấy THI',
+          'Số bài thi',
+          'Số tờ giấy thi',
           'Họ tên người nộp bài',
           'Ký nộp',
         ].map((h, i) =>
-          makeDocxCell(h, colWidths[i], 9.2, {
+          makeDocxCell(h, colWidths[i], tablePt, {
             bold: true,
             align: AlignmentType.CENTER,
-            padV: 35,
-            padH: 50,
+            padV: 28,
+            padH: 45,
           })
         ),
       }),
@@ -1565,60 +1581,55 @@ function buildMinuteSectionDocx(
         new TableRow({
           cantSplit: true,
           children: [
-            makeDocxCell('', colWidths[0], 9.2, { rowSpan: 2, padV: 24, align: AlignmentType.CENTER }),
-            makeDocxCell('', colWidths[1], 9.2, { rowSpan: 2, padV: 24, align: AlignmentType.CENTER }),
-            makeDocxCell('', colWidths[2], 9.2, { rowSpan: 2, padV: 24, align: AlignmentType.CENTER }),
-            makeDocxCell('', colWidths[3], 9.2, { rowSpan: 2, padV: 24, align: AlignmentType.CENTER }),
-            makeDocxCell('Cán bộ Coi thi 1:', colWidths[4], 9.2, { padV: 24, align: AlignmentType.LEFT }),
-            makeDocxCell('', colWidths[5], 9.2, { padV: 24, align: AlignmentType.CENTER }),
+            makeDocxCell('', colWidths[0], tablePt, { rowSpan: 2, padV: 19, align: AlignmentType.CENTER }),
+            makeDocxCell('', colWidths[1], tablePt, { rowSpan: 2, padV: 19, align: AlignmentType.CENTER }),
+            makeDocxCell('', colWidths[2], tablePt, { rowSpan: 2, padV: 19, align: AlignmentType.CENTER }),
+            makeDocxCell('', colWidths[3], tablePt, { rowSpan: 2, padV: 19, align: AlignmentType.CENTER }),
+            makeDocxCell('Cán bộ Coi thi 1:', colWidths[4], tablePt, { padV: 19, align: AlignmentType.LEFT }),
+            makeDocxCell('', colWidths[5], tablePt, { padV: 19, align: AlignmentType.CENTER }),
           ],
         }),
         new TableRow({
           cantSplit: true,
           children: [
-            makeDocxCell('Cán bộ Coi thi 2:', colWidths[4], 9.2, { padV: 24, align: AlignmentType.LEFT }),
-            makeDocxCell('', colWidths[5], 9.2, { padV: 24, align: AlignmentType.CENTER }),
+            makeDocxCell('Cán bộ Coi thi 2:', colWidths[4], tablePt, { padV: 19, align: AlignmentType.LEFT }),
+            makeDocxCell('', colWidths[5], tablePt, { padV: 19, align: AlignmentType.CENTER }),
           ],
         })
       );
     }
 
+    const linePt = Math.min(densePt - 0.5, 10.5);
     children = [
-      ...buildMinutesDocxHeader('Mẫu M5', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M5', ctx.examName, ctx.siteName, contentWidthDxa, densePt),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 120, after: 70 },
-        children: [makeRun('BIÊN BẢN THU BÀI THI', basePt + 0.5, { bold: true })],
+        spacing: { before: 90, after: 55 },
+        children: [makeRun('BIÊN BẢN THU BÀI THI', densePt + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 80 },
+        spacing: { before: 0, after: 65 },
         children: [
           makeRun(
             `Buổi thi thứ: ............. ngày thi: ${dp.full}     Môn thi: ${subjectText}`,
-            basePt,
+            densePt,
             { bold: true }
           ),
         ],
       }),
-      new Paragraph({
-        spacing: { before: 0, after: 55 },
-        children: [
-          makeRun(
-            'Họ và tên người nhận bài thi: ................................................................................................',
-            9.8
-          ),
-        ],
+      makeDocxDottedParagraph(contentWidthDxa, linePt, [{ label: 'Họ và tên người nhận bài thi: ' }], {
+        afterDxa: 45,
       }),
-      new Paragraph({
-        spacing: { before: 0, after: 75 },
-        children: [
-          makeRun(
-            'Chức vụ Điểm thi: .......................................... Chữ ký: ..................................................',
-            9.8
-          ),
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        linePt,
+        [
+          { label: 'Chức vụ Điểm thi: ', stopFraction: 0.54 },
+          { label: 'Chữ ký: ', stopFraction: 1.0 },
         ],
-      }),
+        { afterDxa: 65 }
+      ),
       new Table({
         width: { size: contentWidthDxa, type: WidthType.DXA },
         layout: TableLayoutType.FIXED,
@@ -1626,35 +1637,46 @@ function buildMinuteSectionDocx(
       }),
     ];
   } else if (tplId === 'M6_M7') {
-    const pt67 = 9.5;
+    const pt67 = fontSize === 14 ? 10 : 9.5;
     children = [
       ...buildMinutesDocxHeader('Mẫu M6', ctx.examName, ctx.siteName, contentWidthDxa, pt67),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 70, after: 15 },
+        spacing: { before: 50, after: 10 },
         children: [makeRun('BIÊN BẢN', pt67 + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 70 },
+        spacing: { before: 0, after: 50 },
         children: [makeRun('Vi phạm của học sinh', pt67 + 0.5, { bold: true })],
       }),
-      ...[
-        `Hồi ...... giờ ...... ngày ${dp.full}, trong giờ thi môn: ${subjectText}`,
-        'Họ và tên học sinh vi phạm: ...................................................................................................',
-        'Số báo danh: ..................................................., tại Phòng thi số: ....................................',
-        'Hiện tượng: .............................................................................................................................',
-        '................................................................................................................................................',
-        'Tài liệu thu được: ..................................................................................................................',
-        'Biện pháp đã giải quyết: .........................................................................................................',
-        'Đề nghị hình thức kỷ luật: ....................................................................................................',
-      ].map(
-        (l) =>
-          new Paragraph({
-            spacing: { before: 0, after: 45 },
-            children: [makeRun(l, pt67)],
-          })
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        pt67,
+        [{ label: `Hồi ...... giờ ...... ngày ${dp.full}, trong giờ thi môn: `, value: ctx.subjectName }],
+        { afterDxa: 35 }
       ),
+      makeDocxDottedParagraph(contentWidthDxa, pt67, [{ label: 'Họ và tên học sinh vi phạm: ' }], {
+        afterDxa: 35,
+      }),
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        pt67,
+        [
+          { label: 'Số báo danh: ', stopFraction: 0.55 },
+          { label: ', tại Phòng thi số: ', stopFraction: 1.0 },
+        ],
+        { afterDxa: 35 }
+      ),
+      makeDocxDottedParagraph(contentWidthDxa, pt67, [{ label: 'Hiện tượng: ' }], { afterDxa: 35 }),
+      makeDocxDottedParagraph(contentWidthDxa, pt67, [{ label: '' }], { afterDxa: 35 }),
+      makeDocxDottedParagraph(contentWidthDxa, pt67, [{ label: 'Tài liệu thu được: ' }], { afterDxa: 35 }),
+      makeDocxDottedParagraph(contentWidthDxa, pt67, [{ label: 'Biện pháp đã giải quyết: ' }], {
+        afterDxa: 35,
+      }),
+      makeDocxDottedParagraph(contentWidthDxa, pt67, [{ label: 'Đề nghị hình thức kỷ luật: ' }], {
+        afterDxa: 35,
+      }),
       buildDocxSignaturesRow(
         [
           { title: 'Học sinh vi phạm', subtitle: '(họ tên, chữ ký)' },
@@ -1664,10 +1686,10 @@ function buildMinuteSectionDocx(
         ],
         contentWidthDxa,
         pt67,
-        60
+        40
       ),
       new Paragraph({
-        spacing: { before: 320, after: 140 },
+        spacing: { before: 220, after: 100 },
         border: {
           bottom: { style: BorderStyle.SINGLE, size: 8, color: '000000' },
         },
@@ -1676,28 +1698,39 @@ function buildMinuteSectionDocx(
       ...buildMinutesDocxHeader('Mẫu M7', ctx.examName, ctx.siteName, contentWidthDxa, pt67),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 70, after: 15 },
+        spacing: { before: 50, after: 10 },
         children: [makeRun('BIÊN BẢN', pt67 + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 70 },
+        spacing: { before: 0, after: 50 },
         children: [makeRun('Vi phạm của cán bộ làm thi', pt67 + 0.5, { bold: true })],
       }),
-      ...[
-        `Hồi ...... giờ ...... ngày ${dp.full}, trong giờ thi môn: ${subjectText}`,
-        'Họ và tên người vi phạm quy chế thi: ...................................................................................',
-        'Chức vụ, nơi công tác: ............................................., Chức vụ trong Điểm thi: ...............',
-        'Hiện tượng vi phạm: ..............................................................................................................',
-        'Biện pháp đã giải quyết: .........................................................................................................',
-        'Đề nghị hình thức kỷ luật: ....................................................................................................',
-      ].map(
-        (l) =>
-          new Paragraph({
-            spacing: { before: 0, after: 55 },
-            children: [makeRun(l, pt67)],
-          })
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        pt67,
+        [{ label: `Hồi ...... giờ ...... ngày ${dp.full}, trong giờ thi môn: `, value: ctx.subjectName }],
+        { afterDxa: 40 }
       ),
+      makeDocxDottedParagraph(contentWidthDxa, pt67, [{ label: 'Họ và tên người vi phạm quy chế thi: ' }], {
+        afterDxa: 40,
+      }),
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        pt67,
+        [
+          { label: 'Chức vụ, nơi công tác: ', stopFraction: 0.56 },
+          { label: ', Chức vụ trong Điểm thi: ', stopFraction: 1.0 },
+        ],
+        { afterDxa: 40 }
+      ),
+      makeDocxDottedParagraph(contentWidthDxa, pt67, [{ label: 'Hiện tượng vi phạm: ' }], { afterDxa: 40 }),
+      makeDocxDottedParagraph(contentWidthDxa, pt67, [{ label: 'Biện pháp đã giải quyết: ' }], {
+        afterDxa: 40,
+      }),
+      makeDocxDottedParagraph(contentWidthDxa, pt67, [{ label: 'Đề nghị hình thức kỷ luật: ' }], {
+        afterDxa: 40,
+      }),
       buildDocxSignaturesRow(
         [
           { title: 'Người vi phạm', subtitle: '(họ tên, chữ ký)' },
@@ -1707,59 +1740,52 @@ function buildMinuteSectionDocx(
         ],
         contentWidthDxa,
         pt67,
-        70
+        50
       ),
     ];
   } else if (tplId === 'M8') {
-    const dotLine = '.......................................................................................................................................';
     children = [
-      ...buildMinutesDocxHeader('Mẫu M8', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M8', ctx.examName, ctx.siteName, contentWidthDxa, fullPt),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 120, after: 20 },
-        children: [makeRun('BIÊN BẢN', basePt + 0.5, { bold: true })],
+        spacing: { before: 100, after: 15 },
+        children: [makeRun('BIÊN BẢN', fullPt + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 120 },
-        children: [makeRun('Về sự việc bất thường xảy ra trong Phòng thi', basePt + 0.5, { bold: true })],
-      }),
-      new Paragraph({
         spacing: { before: 0, after: 90 },
+        children: [makeRun('Về sự việc bất thường xảy ra trong phòng thi', fullPt + 0.5, { bold: true })],
+      }),
+      new Paragraph({
+        spacing: { before: 0, after: 70 },
         children: [
           makeRun(
             `Hồi ............ giờ ........... phút ngày ${dp.day} tháng ${dp.month} năm ${dp.year}.`,
-            basePt
+            fullPt
           ),
         ],
       }),
-      new Paragraph({
-        spacing: { before: 0, after: 90 },
-        children: [makeRun(`Trong giờ THI môn: ${subjectText}          Phòng thi số: ..................`, basePt)],
-      }),
-      new Paragraph({
-        spacing: { before: 0, after: 80 },
-        children: [
-          makeRun(
-            'đã xảy ra sự việc như sau: ...................................................................................................',
-            basePt
-          ),
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        fullPt,
+        [
+          { label: 'Trong giờ thi môn: ', value: ctx.subjectName, stopFraction: 0.58 },
+          { label: 'Phòng thi số: ', stopFraction: 1.0 },
         ],
+        { afterDxa: 70 }
+      ),
+      makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: 'đã xảy ra sự việc như sau: ' }], {
+        afterDxa: 65,
       }),
       ...Array.from({ length: 7 }, () =>
-        new Paragraph({ spacing: { before: 0, after: 80 }, children: [makeRun(dotLine, basePt)] })
+        makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: '' }], { afterDxa: 65 })
       ),
-      new Paragraph({
-        spacing: { before: 50, after: 80 },
-        children: [
-          makeRun(
-            'Biện pháp đã giải quyết: .......................................................................................................',
-            basePt
-          ),
-        ],
+      makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: 'Biện pháp đã giải quyết: ' }], {
+        beforeDxa: 40,
+        afterDxa: 65,
       }),
       ...Array.from({ length: 10 }, () =>
-        new Paragraph({ spacing: { before: 0, after: 80 }, children: [makeRun(dotLine, basePt)] })
+        makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: '' }], { afterDxa: 65 })
       ),
       buildDocxSignaturesRow(
         [
@@ -1769,99 +1795,110 @@ function buildMinuteSectionDocx(
           { title: 'Trưởng Điểm thi', subtitle: '(họ tên, chữ ký)' },
         ],
         contentWidthDxa,
-        10,
-        120
+        Math.min(fullPt, 11.5),
+        90
       ),
     ];
   } else if (tplId === 'M9') {
-    const dotLine = '.......................................................................................................................................';
     children = [
-      ...buildMinutesDocxHeader('Mẫu M9', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M9', ctx.examName, ctx.siteName, contentWidthDxa, fullPt),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 140, after: 20 },
-        children: [makeRun('BIÊN BẢN XÁC NHẬN', basePt + 0.5, { bold: true })],
+        spacing: { before: 110, after: 15 },
+        children: [makeRun('BIÊN BẢN XÁC NHẬN', fullPt + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 20 },
-        children: [makeRun('NIÊM PHONG TÚI ĐỀ THI', basePt + 0.5, { bold: true })],
+        spacing: { before: 0, after: 15 },
+        children: [makeRun('NIÊM PHONG TÚI ĐỀ THI', fullPt + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 100 },
-        children: [makeRun('(dùng tại Phòng thi)', basePt, { italics: true })],
-      }),
-      new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 100 },
-        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, basePt, { bold: true })],
-      }),
-      new Paragraph({
-        indent: { left: 1400 },
         spacing: { before: 0, after: 80 },
-        children: [makeRun(`Môn thi: ${subjectText}`, basePt, { bold: true })],
+        children: [makeRun('(dùng tại Phòng thi)', fullPt, { italics: true })],
       }),
       new Paragraph({
-        indent: { left: 1400 },
-        spacing: { before: 0, after: 110 },
-        children: [makeRun('Phòng thi số: .....................................................', basePt, { bold: true })],
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 0, after: 85 },
+        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, fullPt, { bold: true })],
       }),
-      new Paragraph({
-        spacing: { before: 0, after: 100 },
-        children: [makeRun(`Hồi: ......... giờ ...... ngày ${dp.day} tháng ${dp.month} năm ${dp.year};`, basePt)],
-      }),
-      new Paragraph({
-        spacing: { before: 0, after: 90 },
-        children: [makeRun('Xác nhận tình trạng niêm phong túi đề thi:', basePt, { bold: true })],
-      }),
-      ...[0, 1, 2].map(
-        () => new Paragraph({ spacing: { before: 0, after: 95 }, children: [makeRun(dotLine, basePt)] })
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        fullPt,
+        [{ label: 'Môn thi: ', value: ctx.subjectName, bold: true }],
+        { indentLeftDxa: 1300, afterDxa: 65 }
+      ),
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        fullPt,
+        [{ label: 'Phòng thi số: ', bold: true }],
+        { indentLeftDxa: 1300, afterDxa: 90 }
       ),
       new Paragraph({
-        spacing: { before: 60, after: 95 },
-        children: [makeRun('Họ tên, chữ ký của các học sinh chứng kiến:', basePt, { bold: true })],
+        spacing: { before: 0, after: 85 },
+        children: [makeRun(`Hồi: ......... giờ ...... ngày ${dp.day} tháng ${dp.month} năm ${dp.year};`, fullPt)],
       }),
       new Paragraph({
-        spacing: { before: 0, after: 95 },
-        children: [makeRun('1. Họ và tên học sinh thứ nhất: ......................................................................................', basePt)],
+        spacing: { before: 0, after: 75 },
+        children: [makeRun('Xác nhận tình trạng niêm phong túi đề thi:', fullPt, { bold: true })],
       }),
+      ...[0, 1, 2].map(() =>
+        makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: '' }], { afterDxa: 75 })
+      ),
       new Paragraph({
-        spacing: { before: 0, after: 110 },
-        children: [makeRun('Số báo danh: ..................................... chữ ký: ................................................................', basePt)],
+        spacing: { before: 40, after: 75 },
+        children: [makeRun('Họ tên, chữ ký của các học sinh chứng kiến:', fullPt, { bold: true })],
       }),
-      new Paragraph({
-        spacing: { before: 0, after: 95 },
-        children: [makeRun('2. Họ và tên học sinh thứ hai: ........................................................................................', basePt)],
+      makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: '1. Họ và tên học sinh thứ nhất: ' }], {
+        afterDxa: 75,
       }),
-      new Paragraph({
-        spacing: { before: 0, after: 160 },
-        children: [makeRun('Số báo danh: ..................................... chữ ký: ................................................................', basePt)],
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        fullPt,
+        [
+          { label: 'Số báo danh: ', stopFraction: 0.46 },
+          { label: 'chữ ký: ', stopFraction: 1.0 },
+        ],
+        { afterDxa: 90 }
+      ),
+      makeDocxDottedParagraph(contentWidthDxa, fullPt, [{ label: '2. Họ và tên học sinh thứ hai: ' }], {
+        afterDxa: 75,
       }),
+      makeDocxDottedParagraph(
+        contentWidthDxa,
+        fullPt,
+        [
+          { label: 'Số báo danh: ', stopFraction: 0.46 },
+          { label: 'chữ ký: ', stopFraction: 1.0 },
+        ],
+        { afterDxa: 110 }
+      ),
       buildDocxSignaturesRow(
         [
           { title: 'CÁN BỘ COI THI SỐ 1', subtitle: '(Họ tên và chữ ký)' },
           { title: 'CÁN BỘ COI THI SỐ 2', subtitle: '(Họ tên và chữ ký)' },
         ],
         contentWidthDxa,
-        basePt,
-        120
+        fullPt,
+        90
       ),
     ];
   } else if (tplId === 'M10') {
     const noteText =
       'Sau khi mở niêm phong tủ đã tiến hành niêm phong lại vào hồi ............... cùng ngày.';
     children = [
-      ...buildMinutesDocxHeader('Mẫu M10', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M10', ctx.examName, ctx.siteName, contentWidthDxa, densePt),
       new Paragraph({
-        alignment: AlignmentType.RIGHT,
-        spacing: { before: 40, after: 20 },
-        children: [makeRun('BIÊN BẢN NIÊM PHONG, MỞ NIÊM PHONG', basePt, { bold: true })],
+        alignment: AlignmentType.CENTER,
+        indent: { left: Math.floor(contentWidthDxa * 0.42) },
+        spacing: { before: 30, after: 15 },
+        children: [makeRun('BIÊN BẢN NIÊM PHONG, MỞ NIÊM PHONG', densePt, { bold: true })],
       }),
       new Paragraph({
-        alignment: AlignmentType.RIGHT,
-        spacing: { before: 0, after: 90 },
-        children: [makeRun('TỦ ĐỰNG ĐỀ THI, BÀI THI', basePt, { bold: true })],
+        alignment: AlignmentType.CENTER,
+        indent: { left: Math.floor(contentWidthDxa * 0.42) },
+        spacing: { before: 0, after: 70 },
+        children: [makeRun('TỦ ĐỰNG ĐỀ THI, BÀI THI', densePt, { bold: true })],
       }),
       buildDocxTableGrid(
         [
@@ -1875,8 +1912,8 @@ function buildMinuteSectionDocx(
         Array.from({ length: 6 }, () => ['', '', '', '', '', noteText]),
         [0.08, 0.07, 0.16, 0.24, 0.21, 0.24],
         contentWidthDxa,
-        9.2,
-        42,
+        tablePt,
+        30,
         [0, 1]
       ),
       buildDocxSignaturesRow(
@@ -1885,22 +1922,24 @@ function buildMinuteSectionDocx(
           { title: 'TRƯỞNG ĐIỂM THI', subtitle: '(Ký và ghi rõ họ tên)' },
         ],
         contentWidthDxa,
-        basePt,
-        110
+        densePt,
+        80
       ),
     ];
   } else if (tplId === 'M11') {
     children = [
-      ...buildMinutesDocxHeader('Mẫu M11', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M11', ctx.examName, ctx.siteName, contentWidthDxa, densePt),
       new Paragraph({
-        alignment: AlignmentType.RIGHT,
-        spacing: { before: 40, after: 20 },
-        children: [makeRun('BIÊN BẢN TRỰC', basePt, { bold: true })],
+        alignment: AlignmentType.CENTER,
+        indent: { left: Math.floor(contentWidthDxa * 0.42) },
+        spacing: { before: 30, after: 15 },
+        children: [makeRun('BIÊN BẢN TRỰC', densePt, { bold: true })],
       }),
       new Paragraph({
-        alignment: AlignmentType.RIGHT,
-        spacing: { before: 0, after: 80 },
-        children: [makeRun('BẢO MẬT ĐỀ THI, BÀI THI', basePt, { bold: true })],
+        alignment: AlignmentType.CENTER,
+        indent: { left: Math.floor(contentWidthDxa * 0.42) },
+        spacing: { before: 0, after: 65 },
+        children: [makeRun('BẢO MẬT ĐỀ THI, BÀI THI', densePt, { bold: true })],
       }),
       buildDocxTableGrid(
         [
@@ -1914,8 +1953,8 @@ function buildMinuteSectionDocx(
         Array.from({ length: 12 }, () => ['', '......h.... - ......h....', '', '', '', '']),
         [0.08, 0.14, 0.18, 0.3, 0.11, 0.19],
         contentWidthDxa,
-        9.2,
-        36,
+        tablePt,
+        24,
         [0, 1]
       ),
       buildDocxSignaturesRow(
@@ -1924,41 +1963,41 @@ function buildMinuteSectionDocx(
           { title: 'TRƯỞNG ĐIỂM THI', subtitle: '(ký và ghi rõ họ tên)' },
         ],
         contentWidthDxa,
-        basePt,
-        120
+        densePt,
+        85
       ),
     ];
   } else if (tplId === 'M12') {
     children = [
-      ...buildMinutesDocxHeader('Mẫu M12', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M12', ctx.examName, ctx.siteName, contentWidthDxa, fullPt),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 160, after: 20 },
-        children: [makeRun('DANH SÁCH HỌC SINH VI PHẠM', basePt + 0.5, { bold: true })],
+        spacing: { before: 140, after: 20 },
+        children: [makeRun('DANH SÁCH HỌC SINH VI PHẠM', fullPt + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 100 },
-        children: [makeRun('BỊ HUỶ KẾT QUẢ BÀI THI', basePt + 0.5, { bold: true })],
+        spacing: { before: 0, after: 90 },
+        children: [makeRun('BỊ HUỶ KẾT QUẢ BÀI THI', fullPt + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 100 },
-        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, basePt, { bold: true })],
+        spacing: { before: 0, after: 90 },
+        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, fullPt, { bold: true })],
       }),
       buildDocxTableGrid(
         ['TT', 'Phòng thi', 'SBD', 'Họ và tên', 'Ngày sinh', 'Ghi chú'],
         Array.from({ length: 5 }, (_, i) => [String(i + 1), '', '', '', '', '']),
         [0.07, 0.12, 0.13, 0.3, 0.16, 0.22],
         contentWidthDxa,
-        10,
-        55,
+        Math.min(fullPt - 1.5, 11.5),
+        50,
         [0, 1, 2, 4]
       ),
       new Paragraph({
         indent: { left: 400 },
-        spacing: { before: 140, after: 140 },
-        children: [makeRun('Danh sách này có .............. học sinh.', basePt)],
+        spacing: { before: 120, after: 120 },
+        children: [makeRun('Danh sách này có .............. học sinh.', fullPt)],
       }),
       buildDocxSignaturesRow(
         [
@@ -1966,37 +2005,37 @@ function buildMinuteSectionDocx(
           { title: 'TRƯỞNG ĐIỂM THI', subtitle: '(Ký và ghi rõ họ tên)' },
         ],
         contentWidthDxa,
-        basePt,
-        120
+        fullPt,
+        100
       ),
     ];
   } else {
     // M13
     children = [
-      ...buildMinutesDocxHeader('Mẫu M13', ctx.examName, ctx.siteName, contentWidthDxa, basePt),
+      ...buildMinutesDocxHeader('Mẫu M13', ctx.examName, ctx.siteName, contentWidthDxa, fullPt),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 160, after: 90 },
-        children: [makeRun('DANH SÁCH HỌC SINH VẮNG THI', basePt + 0.5, { bold: true })],
+        spacing: { before: 130, after: 80 },
+        children: [makeRun('DANH SÁCH HỌC SINH VẮNG THI', fullPt + 0.5, { bold: true })],
       }),
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 100 },
-        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, basePt, { bold: true })],
+        spacing: { before: 0, after: 90 },
+        children: [makeRun(`Buổi thi thứ: ............. ngày thi: ${dp.full}`, fullPt, { bold: true })],
       }),
       buildDocxTableGrid(
         ['TT', 'Môn', 'Phòng thi', 'SBD', 'Họ và tên', 'Ngày sinh', 'Lý do vắng thi'],
         Array.from({ length: 10 }, (_, i) => [String(i + 1), '', '', '', '', '', '']),
         [0.06, 0.1, 0.11, 0.11, 0.27, 0.14, 0.21],
         contentWidthDxa,
-        9.8,
-        45,
+        Math.min(fullPt - 2, 11),
+        40,
         [0, 1, 2, 3, 5]
       ),
       new Paragraph({
         indent: { left: 400 },
-        spacing: { before: 140, after: 140 },
-        children: [makeRun('Danh sách này có .............. học sinh.', basePt)],
+        spacing: { before: 120, after: 120 },
+        children: [makeRun('Danh sách này có .............. học sinh.', fullPt)],
       }),
       buildDocxSignaturesRow(
         [
@@ -2004,8 +2043,8 @@ function buildMinuteSectionDocx(
           { title: 'TRƯỞNG ĐIỂM THI', subtitle: '(Ký và ghi rõ họ tên)' },
         ],
         contentWidthDxa,
-        basePt,
-        120
+        fullPt,
+        100
       ),
     ];
   }
@@ -2144,7 +2183,7 @@ export async function buildExamMinutesExcelBlob(
           fitToWidth: 1,
           fitToHeight: 1,
           horizontalCentered: true,
-          margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+          margins: EXCEL_A4_STD_MARGINS,
         },
       });
 
@@ -2205,7 +2244,8 @@ export async function buildExamMinutesExcelBlob(
         ws.getCell('A8').font = { name: 'Times New Roman', size: fontPt, bold: true };
         ws.getCell('A8').alignment = { horizontal: 'center' };
         ws.mergeCells('A9:E9');
-        ws.getCell('A9').value = '1. Cách đánh số báo danh: Cách ......';
+        ws.getCell('A9').value =
+          '1. Cách đánh số báo danh: Cách ..........................................................................................................';
         ws.getCell('A9').font = { name: 'Times New Roman', size: fontPt };
         ws.mergeCells('A10:E10');
         ws.getCell('A10').value = '2. Coi thi, Giám sát:';
@@ -2239,7 +2279,7 @@ export async function buildExamMinutesExcelBlob(
           { r: 11, v: '    Đơn vị công tác: ....................................................................................................' },
           { r: 12, v: '2. Họ và tên Cán bộ Coi thi: ....................................................................................' },
           { r: 13, v: '    Đơn vị công tác: ....................................................................................................' },
-          { r: 14, v: '3. Họ và tên giám sát THI: ......................................................................................' },
+          { r: 14, v: '3. Họ và tên giám sát thi: ......................................................................................' },
           { r: 15, v: '    Đơn vị công tác: ....................................................................................................' },
           { r: 16, v: 'Xác nhận tình trạng niêm phong Gói đựng đề thi:', bold: true },
           { r: 17, v: '.......................................................................................................................................' },
@@ -2257,7 +2297,7 @@ export async function buildExamMinutesExcelBlob(
           ws.getCell(`A${item.r}`).alignment = { horizontal: item.center ? 'center' : 'left' };
           ws.getRow(item.r).height = 22;
         }
-        ws.getCell('B25').value = `Hà Nội, ngày ${dp.day} tháng ${dp.month} năm ${dp.year}`;
+        ws.getCell('B25').value = `Ba Vì, ngày ${dp.day} tháng ${dp.month} năm ${dp.year}`;
         ws.getCell('B25').font = { name: 'Times New Roman', size: fontPt, italic: true };
         ws.getCell('B25').alignment = { horizontal: 'center' };
         ws.getCell('B26').value = 'TRƯỞNG ĐIỂM THI';
@@ -2293,7 +2333,7 @@ export async function buildExamMinutesExcelBlob(
           'Đã tiến hành giao đề thi cho các Cán bộ Coi thi (Cán bộ Coi thi ghi tình trạng niêm phong túi đề thi)';
         ws.getCell('A10').font = { name: 'Times New Roman', size: fontPt };
 
-        const h = ws.addRow(['TT', 'Phòng THI số', 'Họ tên người nhận', 'Số túi đề', 'Tình trạng niêm phong', 'Ký nhận']);
+        const h = ws.addRow(['TT', 'Phòng thi số', 'Họ tên người nhận', 'Số túi đề', 'Tình trạng niêm phong', 'Ký nhận']);
         h.height = 28;
         applyThinBorderRow(h, 6, fontPt, true);
         for (let i = 1; i <= 20; i += 1) {
@@ -2304,7 +2344,7 @@ export async function buildExamMinutesExcelBlob(
         const fRow = ws.rowCount + 2;
         ws.mergeCells(`A${fRow}:F${fRow}`);
         ws.getCell(`A${fRow}`).value =
-          'Các hiện tượng đặc biệt (nếu có): ...............................................................................................';
+          'Các hiện tượng đặc biệt (nếu có): ...........................................................................................................';
         ws.getCell(`A${fRow}`).font = { name: 'Times New Roman', size: fontPt };
       } else if (tplId === 'M5') {
         ws.columns = [
@@ -2333,7 +2373,7 @@ export async function buildExamMinutesExcelBlob(
           'Chức vụ Điểm thi: .......................................... Chữ ký: ..................................................';
         ws.getCell('A10').font = { name: 'Times New Roman', size: fontPt };
 
-        const h = ws.addRow(['Phòng thi', 'Số đề thi thừa', 'Số bài THI', 'Số tờ giấy THI', 'Họ tên người nộp bài', 'Ký nộp']);
+        const h = ws.addRow(['Phòng thi', 'Số đề thi thừa', 'Số bài thi', 'Số tờ giấy thi', 'Họ tên người nộp bài', 'Ký nộp']);
         h.height = 30;
         applyThinBorderRow(h, 6, fontPt, true);
 
@@ -2433,12 +2473,12 @@ export async function buildExamMinutesExcelBlob(
         ws.getCell('A8').font = { name: 'Times New Roman', size: fontPt };
 
         ws.mergeCells('A9:D9');
-        ws.getCell('A9').value = `Trong giờ THI môn: ${subjectText}          Phòng thi số: ..................`;
+        ws.getCell('A9').value = `Trong giờ thi môn: ${subjectText}                    Phòng thi số: ...............................................`;
         ws.getCell('A9').font = { name: 'Times New Roman', size: fontPt };
 
         ws.mergeCells('A10:D10');
         ws.getCell('A10').value =
-          'đã xảy ra sự việc như sau: ...................................................................................................';
+          'đã xảy ra sự việc như sau: ............................................................................................................';
         ws.getCell('A10').font = { name: 'Times New Roman', size: fontPt };
 
         const dot = '.......................................................................................................................................';
@@ -2476,7 +2516,7 @@ export async function buildExamMinutesExcelBlob(
           { r: 7, v: '(dùng tại Phòng thi)', italic: true, center: true },
           { r: 8, v: `Buổi thi thứ: ............. ngày thi: ${dp.full}`, bold: true, center: true },
           { r: 10, v: `Môn thi: ${subjectText}`, bold: true },
-          { r: 11, v: 'Phòng thi số: .....................................................', bold: true },
+          { r: 11, v: 'Phòng thi số: .........................................................................................................................', bold: true },
           { r: 13, v: `Hồi: ......... giờ ...... ngày ${dp.day} tháng ${dp.month} năm ${dp.year};` },
           { r: 14, v: 'Xác nhận tình trạng niêm phong túi đề thi:', bold: true },
           { r: 15, v: '.......................................................................................................................................' },

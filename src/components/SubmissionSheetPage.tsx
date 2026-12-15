@@ -27,6 +27,7 @@ import {
   type SubmissionExportGroup,
 } from '../utils/exporters';
 import { ExportToolbar } from './ExportToolbar';
+import { DottedLine, DottedSegments } from './DottedLine';
 
 interface SubmissionSheetPageProps {
   exam: Exam | null;
@@ -385,6 +386,9 @@ export function SubmissionSheetPage({
       />
 
       {/* Printable A4 Preview */}
+      <style media="print">
+        {`@page { size: A4 ${exportOptions.orientation}; margin: 20mm 15mm 20mm 20mm; }`}
+      </style>
       <div className="print-only-area space-y-6">
         {exportGroups.length === 0 ? (
           <div className="rounded-lg border border-slate-200 bg-white p-10 text-center">
@@ -412,9 +416,10 @@ export function SubmissionSheetPage({
             return (
               <div
                 key={`${group.subjectName}_${group.siteName}_${group.room.id}_${gIdx}`}
-                className="print-page-break doc-preview-sheet mx-auto rounded-lg border border-slate-300 bg-white p-8 shadow-xs"
+                className="print-page-break doc-preview-sheet mx-auto rounded-lg border border-slate-300 bg-white shadow-xs"
                 style={{
-                  maxWidth: exportOptions.orientation === 'landscape' ? '1060px' : '820px',
+                  maxWidth: exportOptions.orientation === 'landscape' ? '297mm' : '210mm',
+                  padding: '20mm 15mm 20mm 20mm',
                   fontSize: `${exportOptions.fontSize}pt`,
                   ...(getPrintFitStyles(
                     sorted.length,
@@ -444,17 +449,32 @@ export function SubmissionSheetPage({
 
                 {/* Metadata lines */}
                 <div className="mt-3 space-y-1 text-[0.95em] leading-relaxed">
-                  <div className="grid grid-cols-12 gap-2">
-                    <div className="col-span-8">Điểm thi: {group.siteName}</div>
-                    <div className="col-span-4">Phòng thi: {group.room.name}</div>
+                  <div className="grid grid-cols-12 gap-4">
+                    <div className="col-span-8">
+                      <DottedLine label="Điểm thi: " value={group.siteName} />
+                    </div>
+                    <div className="col-span-4">
+                      <DottedLine label="Phòng thi: " value={group.room.name} />
+                    </div>
                   </div>
-                  <div className="grid grid-cols-12 gap-2">
-                    <div className="col-span-4">Lớp: {classLabel}</div>
-                    <div className="col-span-8">Trường: {schoolLabel}</div>
+                  <div className="grid grid-cols-12 gap-4">
+                    <div className="col-span-4">
+                      <DottedLine label="Lớp: " value={classLabel} />
+                    </div>
+                    <div className="col-span-8">
+                      <DottedLine label="Trường: " value={schoolLabel} />
+                    </div>
                   </div>
-                  <div className="grid grid-cols-12 gap-2">
-                    <div className="col-span-8">Môn thi: {group.subjectName}</div>
-                    <div className="col-span-4">Ngày thi: {formatDateVN(group.examDate)}</div>
+                  <div className="grid grid-cols-12 gap-4">
+                    <div className="col-span-8">
+                      <DottedLine label="Môn thi: " value={group.subjectName} />
+                    </div>
+                    <div className="col-span-4">
+                      <DottedLine
+                        label="Ngày thi: "
+                        value={group.examDate ? formatDateVN(group.examDate) : ''}
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -488,21 +508,21 @@ export function SubmissionSheetPage({
 
                 {/* Summary blank lines */}
                 <div className="mt-4 space-y-1 text-[0.95em] leading-relaxed">
-                  <div>
-                    Tổng số học sinh trong danh sách: .......... &nbsp;&nbsp;&nbsp; Có mặt:
-                    .......... &nbsp;&nbsp;&nbsp; Vắng mặt: ..........
-                  </div>
-                  <div>
-                    Tổng số bài thu: .......... bài &nbsp;&nbsp;&nbsp; Tổng số tờ giấy làm bài:
-                    .......... tờ
-                  </div>
-                  <div>
-                    Tình trạng bài thu / các trường hợp đặc biệt:
-                    .................................................................................
-                  </div>
-                  <div>
-                    .........................................................................................................................................................
-                  </div>
+                  <DottedSegments
+                    segments={[
+                      { label: 'Tổng số học sinh trong danh sách: ', stopFraction: 0.48 },
+                      { label: 'Có mặt: ', stopFraction: 0.74 },
+                      { label: 'Vắng mặt: ' },
+                    ]}
+                  />
+                  <DottedSegments
+                    segments={[
+                      { label: 'Tổng số bài thu: ', suffix: ' bài', stopFraction: 0.46 },
+                      { label: 'Tổng số tờ giấy làm bài: ', suffix: ' tờ' },
+                    ]}
+                  />
+                  <DottedLine label="Tình trạng bài thu / các trường hợp đặc biệt: " />
+                  <DottedLine />
                 </div>
 
                 {/* 2-column signatures */}

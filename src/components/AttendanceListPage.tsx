@@ -19,6 +19,7 @@ import {
   type AttendanceExportRoomGroup,
 } from '../utils/exporters';
 import { ExportToolbar } from './ExportToolbar';
+import { DottedLine } from './DottedLine';
 
 interface AttendanceListPageProps {
   exam: Exam | null;
@@ -421,6 +422,9 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
       />
 
       {/* A4 Document Preview */}
+      <style media="print">
+        {`@page { size: A4 ${exportOptions.orientation}; margin: 20mm 15mm 20mm 20mm; }`}
+      </style>
       {exportGroups.length === 0 ? (
         <div className="rounded-lg border border-slate-200 bg-white p-10 text-center">
           <p className="text-sm font-medium text-slate-700">Không có danh sách thí sinh phù hợp</p>
@@ -433,9 +437,10 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
           {exportGroups.map((group, idx) => (
             <div
               key={`${group.subjectName}_${group.siteName}_${group.roomLabel}_${idx}`}
-              className="print-page-break doc-preview-sheet mx-auto rounded-lg border border-slate-300 bg-white p-8 shadow-xs"
+              className="print-page-break doc-preview-sheet mx-auto rounded-lg border border-slate-300 bg-white shadow-xs"
               style={{
-                maxWidth: exportOptions.orientation === 'landscape' ? '1060px' : '820px',
+                maxWidth: exportOptions.orientation === 'landscape' ? '297mm' : '210mm',
+                padding: '20mm 15mm 20mm 20mm',
                 fontSize: `${exportOptions.fontSize}pt`,
                 ...(getPrintFitStyles(
                   group.students.length,
@@ -450,7 +455,13 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
                 <div className="col-span-5 text-center font-bold leading-snug">
                   <div>ỦY BAN NHÂN XÃ BA VÌ</div>
                   <div>TRƯỜNG TH&amp;THCS BA VÌ</div>
-                  <div>ĐỊA ĐIỂM THI: {group.siteName || '.........'}</div>
+                  <div>
+                    {group.siteName ? (
+                      `ĐỊA ĐIỂM THI: ${group.siteName}`
+                    ) : (
+                      <DottedLine label="ĐỊA ĐIỂM THI: " labelClassName="font-bold" />
+                    )}
+                  </div>
                 </div>
                 <div className="col-span-7 text-center font-bold leading-snug">
                   <div className="text-[1.08em]">DANH SÁCH HỌC SINH DỰ THI</div>

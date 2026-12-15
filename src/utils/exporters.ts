@@ -48,6 +48,12 @@ import {
   collectDefaultMinutesContexts,
   EXAM_MINUTES_TEMPLATES,
 } from './minutesExporters';
+import {
+  A4_STD_MARGINS_MM,
+  drawPdfDottedLine,
+  EXCEL_A4_STD_MARGINS,
+  makeDocxDottedParagraph,
+} from './exportPrimitives';
 
 const PDF_FONT_FAMILY = 'NotoSerif';
 const SCALE_STEPS = [1.0, 0.92, 0.85, 0.78, 0.72, 0.66, 0.6, 0.54, 0.48, 0.42, 0.36, 0.31];
@@ -139,25 +145,62 @@ function drawWrappedCenterLines(
 
 function drawTwoColMetaRow(
   doc: jsPDF,
-  leftText: string,
-  rightText: string,
+  leftLabel: string,
+  leftVal: string,
+  rightLabel: string,
+  rightVal: string,
   leftX: number,
   leftMaxW: number,
   rightX: number,
   rightMaxW: number,
   startY: number,
-  lineHeightMm: number
+  lineHeightMm: number,
+  fontPt: number
 ): number {
-  const leftLines = doc.splitTextToSize(leftText, leftMaxW) as string[];
-  const rightLines = doc.splitTextToSize(rightText, rightMaxW) as string[];
+  const hasLeft = Boolean(leftVal && leftVal.trim());
+  const hasRight = Boolean(rightVal && rightVal.trim());
+  const leftLines = hasLeft
+    ? (doc.splitTextToSize(`${leftLabel}${leftVal}`, leftMaxW) as string[])
+    : [];
+  const rightLines = hasRight
+    ? (doc.splitTextToSize(`${rightLabel}${rightVal}`, rightMaxW) as string[])
+    : [];
   const maxLines = Math.max(leftLines.length, rightLines.length, 1);
+
+  if (!hasLeft) {
+    drawPdfDottedLine(doc, leftX, leftX + leftMaxW, startY, fontPt, [{ label: leftLabel }]);
+  }
+  if (!hasRight) {
+    drawPdfDottedLine(doc, rightX, rightX + rightMaxW, startY, fontPt, [{ label: rightLabel }]);
+  }
 
   for (let i = 0; i < maxLines; i += 1) {
     const y = startY + i * lineHeightMm;
-    if (leftLines[i]) doc.text(leftLines[i], leftX, y);
-    if (rightLines[i]) doc.text(rightLines[i], rightX, y);
+    if (hasLeft && leftLines[i]) doc.text(leftLines[i], leftX, y);
+    if (hasRight && rightLines[i]) doc.text(rightLines[i], rightX, y);
   }
   return startY + maxLines * lineHeightMm;
+}
+
+function getPdfMarginsMm(scale: number) {
+  if (scale >= 0.9) {
+    return {
+      left: A4_STD_MARGINS_MM.left,
+      right: A4_STD_MARGINS_MM.right,
+      top: A4_STD_MARGINS_MM.top,
+      bottom: A4_STD_MARGINS_MM.bottom,
+    };
+  }
+  if (scale >= 0.78) {
+    return { left: 14, right: 12, top: 13, bottom: 12 };
+  }
+  if (scale >= 0.68) {
+    return { left: 11, right: 10, top: 10, bottom: 9 };
+  }
+  if (scale >= 0.5) {
+    return { left: 9, right: 9, top: 8, bottom: 7 };
+  }
+  return { left: 8, right: 8, top: 5.5, bottom: 5 };
 }
 
 /**
@@ -170,7 +213,7 @@ function findBestSinglePagePdfScale(
 ): number {
   const pageH = scratch.internal.pageSize.getHeight();
   for (const scale of SCALE_STEPS) {
-    const marginBottom = scale >= 0.85 ? 12 : scale >= 0.68 ? 9 : scale >= 0.5 ? 7 : 5;
+    const { bottom: marginBottom } = getPdfMarginsMm(scale);
     const beforePages = scratch.getNumberOfPages();
     scratch.addPage();
     const bottomY = renderAtScale(scratch, scale);
@@ -188,8 +231,10 @@ export function getPrintFitStyles(
   baseFontSize: number,
   kind: 'attendance' | 'submission' | 'grading'
 ): Record<string, string> {
-  // Available print height (mm) inside @page margin: 8mm top + 8mm bottom
-  const pageH = orientation === 'landscape' ? 210 - 16 : 297 - 16;
+  // Available print height (mm) inside @page margin: 20mm top + 20mm bottom
+  const pageH =
+    (orientation === 'landscape' ? 210 : 297) -
+    (A4_STD_MARGINS_MM.top + A4_STD_MARGINS_MM.bottom);
   const fixedReserve = kind === 'attendance' ? 44 : kind === 'submission' ? 84 : 58;
   const availTableH = Math.max(60, pageH - fixedReserve);
   const effectiveRows = rowCount + (kind === 'grading' ? 2.4 : 1.4);
@@ -201,12 +246,11 @@ export function getPrintFitStyles(
 
   const printFontPt = Math.max(5.5, Number((baseFontSize * Math.min(1, ratio * 1.04)).toFixed(1)));
   const cellPyPx = Math.max(1, Math.round(5 * Math.pow(ratio, 1.35)));
-  const sheetPadMm = ratio >= 0.9 ? 8 : ratio >= 0.72 ? 5 : 3;
 
   return {
     '--print-font-size': `${printFontPt}pt`,
     '--print-cell-py': `${cellPyPx}px`,
-    '--print-sheet-pad': `${sheetPadMm}mm`,
+    '--print-sheet-pad': '0mm',
   };
 }
 
@@ -365,6 +409,36 @@ function estimateRowLines(
   return maxLines;
 }
 
+function makeMetaDocxCell(
+  label: string,
+  value: string,
+  widthDxa: number,
+  sizePt: number,
+  padV: number,
+  lineSpacingDxa: number
+): TableCell {
+  if (value && value.trim()) {
+    return makeDocxCell(`${label}${value}`, widthDxa, sizePt, {
+      noBorder: true,
+      padV,
+      lineSpacingDxa,
+    });
+  }
+  const padH = 80;
+  return new TableCell({
+    width: { size: widthDxa, type: WidthType.DXA },
+    verticalAlign: VerticalAlign.CENTER,
+    borders: NO_BORDERS,
+    margins: { top: padV, bottom: padV, left: padH, right: padH },
+    children: [
+      makeDocxDottedParagraph(Math.max(400, widthDxa - padH * 2), sizePt, [{ label }], {
+        beforeDxa: 0,
+        afterDxa: 0,
+      }),
+    ],
+  });
+}
+
 function computeDocxFitLayout(params: {
   orientation: PaperOrientation;
   baseFontPt: number;
@@ -378,19 +452,14 @@ function computeDocxFitLayout(params: {
   const pageHeightMm = params.orientation === 'portrait' ? 297 : 210;
 
   for (const scale of SCALE_STEPS) {
-    const marginTopMm = scale >= 0.88 ? 14 : scale >= 0.72 ? 10 : scale >= 0.5 ? 7 : 5;
-    const marginBottomMm = marginTopMm;
+    const marginTopMm =
+      scale >= 0.9 ? A4_STD_MARGINS_MM.top : scale >= 0.78 ? 13 : scale >= 0.6 ? 9 : 5;
+    const marginBottomMm =
+      scale >= 0.9 ? A4_STD_MARGINS_MM.bottom : scale >= 0.78 ? 13 : scale >= 0.6 ? 9 : 5;
     const marginLeftMm =
-      params.orientation === 'portrait'
-        ? scale >= 0.85
-          ? 16
-          : scale >= 0.5
-            ? 11
-            : 9
-        : scale >= 0.85
-          ? 14
-          : 9;
-    const marginRightMm = scale >= 0.85 ? 13 : 9;
+      scale >= 0.9 ? A4_STD_MARGINS_MM.left : scale >= 0.72 ? 14 : 9;
+    const marginRightMm =
+      scale >= 0.9 ? A4_STD_MARGINS_MM.right : scale >= 0.72 ? 11 : 9;
 
     const contentWidthDxa = convertMillimetersToTwip(pageWidthMm - marginLeftMm - marginRightMm);
     const printableHeightDxa = convertMillimetersToTwip(pageHeightMm - marginTopMm - marginBottomMm);
@@ -699,15 +768,20 @@ export async function buildAttendanceListDocxBlob(
                   spacing: { before: 0, after: 20 },
                   children: [makeRun('TRƯỜNG TH&THCS BA VÌ', fit.hdrPt, { bold: true })],
                 }),
-                new Paragraph({
-                  alignment: AlignmentType.CENTER,
-                  spacing: { before: 0, after: 0 },
-                  children: [
-                    makeRun(`ĐỊA ĐIỂM THI: ${group.siteName || '.........'}`, fit.hdrPt, {
-                      bold: true,
-                    }),
-                  ],
-                }),
+                group.siteName
+                  ? new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      spacing: { before: 0, after: 0 },
+                      children: [
+                        makeRun(`ĐỊA ĐIỂM THI: ${group.siteName}`, fit.hdrPt, { bold: true }),
+                      ],
+                    })
+                  : makeDocxDottedParagraph(
+                      Math.max(400, leftHeaderW - 80),
+                      fit.hdrPt,
+                      [{ label: 'ĐỊA ĐIỂM THI: ', bold: true }],
+                      { beforeDxa: 0, afterDxa: 0 }
+                    ),
               ],
             }),
             new TableCell({
@@ -850,7 +924,7 @@ export async function buildAttendanceListExcelBlob(
         fitToWidth: 1,
         fitToHeight: 1,
         horizontalCentered: true,
-        margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+        margins: EXCEL_A4_STD_MARGINS,
       },
     });
 
@@ -993,10 +1067,9 @@ export async function buildAttendanceListPdfBlob(
 
     const renderGroup = (targetDoc: jsPDF, scale: number): number => {
       const pageW = targetDoc.internal.pageSize.getWidth();
-      const marginX = scale >= 0.85 ? 14 : scale >= 0.68 ? 11 : scale >= 0.5 ? 9 : 8;
-      const topY = scale >= 0.85 ? 15 : scale >= 0.68 ? 11 : scale >= 0.5 ? 8 : 5.5;
-      const marginBottom = scale >= 0.85 ? 12 : scale >= 0.68 ? 9 : scale >= 0.5 ? 7 : 5;
-      const contentW = pageW - marginX * 2;
+      const { left: marginLeft, right: marginRight, top: topY, bottom: marginBottom } =
+        getPdfMarginsMm(scale);
+      const contentW = pageW - marginLeft - marginRight;
 
       const hdrFactor = Math.min(1, 0.28 + 0.72 * scale);
       const hdrFontPt = Math.max(6.5, (fontSize - 1) * hdrFactor);
@@ -1009,23 +1082,39 @@ export async function buildAttendanceListPdfBlob(
 
       const leftMaxW = contentW * 0.42;
       const rightMaxW = contentW * 0.54;
-      const leftCenterX = marginX + leftMaxW / 2;
-      const rightCenterX = marginX + contentW - rightMaxW / 2;
+      const leftCenterX = marginLeft + leftMaxW / 2;
+      const rightCenterX = marginLeft + contentW - rightMaxW / 2;
 
       targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
       targetDoc.setFontSize(hdrFontPt);
-      const leftEndY = drawWrappedCenterLines(
+      let leftEndY = drawWrappedCenterLines(
         targetDoc,
-        [
-          'ỦY BAN NHÂN XÃ BA VÌ',
-          'TRƯỜNG TH&THCS BA VÌ',
-          `ĐỊA ĐIỂM THI: ${group.siteName || '.........'}`,
-        ],
+        ['ỦY BAN NHÂN XÃ BA VÌ', 'TRƯỜNG TH&THCS BA VÌ'],
         leftCenterX,
         topY,
         leftMaxW,
         hdrLineH
       );
+      if (group.siteName && group.siteName.trim()) {
+        leftEndY = drawWrappedCenterLines(
+          targetDoc,
+          [`ĐỊA ĐIỂM THI: ${group.siteName}`],
+          leftCenterX,
+          leftEndY,
+          leftMaxW,
+          hdrLineH
+        );
+      } else {
+        drawPdfDottedLine(
+          targetDoc,
+          marginLeft,
+          marginLeft + leftMaxW,
+          leftEndY,
+          hdrFontPt,
+          [{ label: 'ĐỊA ĐIỂM THI: ', bold: true }]
+        );
+        leftEndY += hdrLineH;
+      }
 
       targetDoc.setFontSize(titleFontPt);
       let rightY = drawWrappedCenterLines(
@@ -1059,7 +1148,7 @@ export async function buildAttendanceListPdfBlob(
 
       autoTable(targetDoc, {
         startY: startTableY,
-        margin: { left: marginX, right: marginX, top: topY, bottom: marginBottom },
+        margin: { left: marginLeft, right: marginRight, top: topY, bottom: marginBottom },
         head: [
           [
             'TT',
@@ -1111,9 +1200,9 @@ export async function buildAttendanceListPdfBlob(
 
       targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
       targetDoc.setFontSize(hdrFontPt);
-      targetDoc.text(`Bảng này có ${sorted.length} thí sinh đủ ĐK dự thi`, marginX + 4, fy);
+      targetDoc.text(`Bảng này có ${sorted.length} thí sinh đủ ĐK dự thi`, marginLeft + 4, fy);
 
-      const signCenterX = marginX + contentW * 0.78;
+      const signCenterX = marginLeft + contentW * 0.78;
       targetDoc.setFont(PDF_FONT_FAMILY, 'italic');
       targetDoc.text('Ba Vì, ngày ...... tháng ...... năm ......', signCenterX, fy, {
         align: 'center',
@@ -1376,6 +1465,7 @@ export async function buildSubmissionSheetsDocxBlob(
       ],
     });
 
+    const metaLineSpacing = Math.max(185, Math.round(fit.hdrPt * 22));
     const metaTable = new Table({
       width: { size: fit.contentWidthDxa, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
@@ -1383,44 +1473,62 @@ export async function buildSubmissionSheetsDocxBlob(
       rows: [
         new TableRow({
           children: [
-            makeDocxCell(`Điểm thi: ${group.siteName}`, metaLeftW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
-            makeDocxCell(`Phòng thi: ${group.room.name}`, metaRightW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
+            makeMetaDocxCell(
+              'Điểm thi: ',
+              group.siteName,
+              metaLeftW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
+            makeMetaDocxCell(
+              'Phòng thi: ',
+              group.room.name,
+              metaRightW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
           ],
         }),
         new TableRow({
           children: [
-            makeDocxCell(`Lớp: ${classLabel}`, metaClassW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
-            makeDocxCell(`Trường: ${schoolLabel}`, metaSchoolW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
+            makeMetaDocxCell(
+              'Lớp: ',
+              classLabel,
+              metaClassW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
+            makeMetaDocxCell(
+              'Trường: ',
+              schoolLabel,
+              metaSchoolW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
           ],
         }),
         new TableRow({
           children: [
-            makeDocxCell(`Môn thi: ${group.subjectName}`, metaLeftW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
-            makeDocxCell(`Ngày thi: ${formatDateVN(group.examDate)}`, metaRightW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
+            makeMetaDocxCell(
+              'Môn thi: ',
+              group.subjectName,
+              metaLeftW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
+            makeMetaDocxCell(
+              'Ngày thi: ',
+              group.examDate ? formatDateVN(group.examDate) : '',
+              metaRightW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
           ],
         }),
       ],
@@ -1454,46 +1562,37 @@ export async function buildSubmissionSheetsDocxBlob(
           layout: TableLayoutType.FIXED,
           rows: [headerRow, ...dataRows],
         }),
-        new Paragraph({
-          keepNext: true,
-          spacing: { before: summaryBefore, after: summaryAfter },
-          children: [
-            makeRun(
-              'Tổng số học sinh trong danh sách: ..........     Có mặt: ..........     Vắng mặt: ..........',
-              fit.hdrPt
-            ),
+        makeDocxDottedParagraph(
+          fit.contentWidthDxa,
+          fit.hdrPt,
+          [
+            { label: 'Tổng số học sinh trong danh sách: ', stopFraction: 0.48 },
+            { label: 'Có mặt: ', stopFraction: 0.74 },
+            { label: 'Vắng mặt: ' },
           ],
-        }),
-        new Paragraph({
-          keepNext: true,
-          spacing: { before: 15, after: summaryAfter },
-          children: [
-            makeRun(
-              'Tổng số bài thu: .......... bài     Tổng số tờ giấy làm bài: .......... tờ',
-              fit.hdrPt
-            ),
+          { beforeDxa: summaryBefore, afterDxa: summaryAfter, keepNext: true }
+        ),
+        makeDocxDottedParagraph(
+          fit.contentWidthDxa,
+          fit.hdrPt,
+          [
+            { label: 'Tổng số bài thu: ', suffix: ' bài', stopFraction: 0.46 },
+            { label: 'Tổng số tờ giấy làm bài: ', suffix: ' tờ' },
           ],
-        }),
-        new Paragraph({
-          keepNext: true,
-          spacing: { before: 15, after: summaryAfter },
-          children: [
-            makeRun(
-              'Tình trạng bài thu / các trường hợp đặc biệt: .................................................................................',
-              fit.hdrPt
-            ),
-          ],
-        }),
-        new Paragraph({
-          keepNext: true,
-          spacing: { before: 0, after: Math.max(30, Math.round(90 * fit.scale)) },
-          children: [
-            makeRun(
-              '.........................................................................................................................................................',
-              fit.hdrPt
-            ),
-          ],
-        }),
+          { beforeDxa: 15, afterDxa: summaryAfter, keepNext: true }
+        ),
+        makeDocxDottedParagraph(
+          fit.contentWidthDxa,
+          fit.hdrPt,
+          [{ label: 'Tình trạng bài thu / các trường hợp đặc biệt: ' }],
+          { beforeDxa: 15, afterDxa: summaryAfter, keepNext: true }
+        ),
+        makeDocxDottedParagraph(
+          fit.contentWidthDxa,
+          fit.hdrPt,
+          [{ label: '' }],
+          { beforeDxa: 0, afterDxa: Math.max(30, Math.round(90 * fit.scale)), keepNext: true }
+        ),
         buildSignatureTableDocx(
           [
             { title: 'CÁN BỘ COI THI 1', subtitle: '(Ký, ghi rõ họ tên)', name: '' },
@@ -1543,7 +1642,7 @@ export async function buildSubmissionSheetsExcelBlob(
         fitToWidth: 1,
         fitToHeight: 1,
         horizontalCentered: true,
-        margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+        margins: EXCEL_A4_STD_MARGINS,
       },
     });
 
@@ -1664,25 +1763,24 @@ export async function buildSubmissionSheetsExcelBlob(
     let r = ws.rowCount + 2;
     ws.mergeCells(`A${r}:G${r}`);
     ws.getCell(`A${r}`).value =
-      'Tổng số học sinh trong danh sách: ..........     Có mặt: ..........     Vắng mặt: ..........';
+      'Tổng số học sinh trong danh sách: ........................   Có mặt: ....................   Vắng mặt: ....................';
     ws.getCell(`A${r}`).font = { name: 'Times New Roman', size: fontSize };
 
     r += 1;
     ws.mergeCells(`A${r}:G${r}`);
     ws.getCell(`A${r}`).value =
-      'Tổng số bài thu: .......... bài     Tổng số tờ giấy làm bài: .......... tờ';
+      'Tổng số bài thu: ......................... bài      Tổng số tờ giấy làm bài: ......................... tờ';
     ws.getCell(`A${r}`).font = { name: 'Times New Roman', size: fontSize };
 
     r += 1;
     ws.mergeCells(`A${r}:G${r}`);
     ws.getCell(`A${r}`).value =
-      'Tình trạng bài thu / các trường hợp đặc biệt: .................................................................................';
+      'Tình trạng bài thu / các trường hợp đặc biệt: .....................................................................................';
     ws.getCell(`A${r}`).font = { name: 'Times New Roman', size: fontSize };
 
     r += 1;
     ws.mergeCells(`A${r}:G${r}`);
-    ws.getCell(`A${r}`).value =
-      '.........................................................................................................................................................';
+    ws.getCell(`A${r}`).value = '.'.repeat(138);
     ws.getCell(`A${r}`).font = { name: 'Times New Roman', size: fontSize };
 
     r += 2;
@@ -1744,19 +1842,10 @@ export async function buildSubmissionSheetsPdfBlob(
 
     const renderGroup = (targetDoc: jsPDF, scale: number): number => {
       const pageW = targetDoc.internal.pageSize.getWidth();
-      const marginX =
-        options.orientation === 'portrait'
-          ? scale >= 0.85
-            ? 14
-            : scale >= 0.68
-              ? 11
-              : 8
-          : scale >= 0.85
-            ? 14
-            : 9;
-      const topY = scale >= 0.85 ? 14 : scale >= 0.68 ? 10 : scale >= 0.5 ? 8 : 5.5;
-      const marginBottom = scale >= 0.85 ? 12 : scale >= 0.68 ? 9 : scale >= 0.5 ? 7 : 5;
-      const contentW = pageW - marginX * 2;
+      const { left: marginLeft, right: marginRight, top: topY, bottom: marginBottom } =
+        getPdfMarginsMm(scale);
+      const contentW = pageW - marginLeft - marginRight;
+      const xEnd = pageW - marginRight;
 
       const hdrFactor = Math.min(1, 0.28 + 0.72 * scale);
       const topHdrPt = Math.max(6.2, (fontSize - 2) * hdrFactor);
@@ -1770,8 +1859,8 @@ export async function buildSubmissionSheetsPdfBlob(
 
       const leftMaxW = contentW * 0.42;
       const rightMaxW = contentW * 0.54;
-      const leftCenterX = marginX + leftMaxW / 2;
-      const rightCenterX = marginX + contentW - rightMaxW / 2;
+      const leftCenterX = marginLeft + leftMaxW / 2;
+      const rightCenterX = marginLeft + contentW - rightMaxW / 2;
 
       targetDoc.setFontSize(topHdrPt);
       targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
@@ -1808,43 +1897,52 @@ export async function buildSubmissionSheetsPdfBlob(
       targetDoc.setFontSize(metaPt);
       y = drawTwoColMetaRow(
         targetDoc,
-        `Điểm thi: ${group.siteName}`,
-        `Phòng thi: ${group.room.name}`,
-        marginX,
+        'Điểm thi: ',
+        group.siteName,
+        'Phòng thi: ',
+        group.room.name,
+        marginLeft,
         contentW * 0.62,
-        marginX + contentW * 0.65,
+        marginLeft + contentW * 0.65,
         contentW * 0.35,
         y,
-        hdrLineH
+        hdrLineH,
+        metaPt
       );
       y = drawTwoColMetaRow(
         targetDoc,
-        `Lớp: ${classLabel}`,
-        `Trường: ${schoolLabel}`,
-        marginX,
+        'Lớp: ',
+        classLabel,
+        'Trường: ',
+        schoolLabel,
+        marginLeft,
         contentW * 0.32,
-        marginX + contentW * 0.34,
+        marginLeft + contentW * 0.34,
         contentW * 0.66,
         y,
-        hdrLineH
+        hdrLineH,
+        metaPt
       );
       y = drawTwoColMetaRow(
         targetDoc,
-        `Môn thi: ${group.subjectName}`,
-        `Ngày thi: ${formatDateVN(group.examDate)}`,
-        marginX,
+        'Môn thi: ',
+        group.subjectName,
+        'Ngày thi: ',
+        group.examDate ? formatDateVN(group.examDate) : '',
+        marginLeft,
         contentW * 0.62,
-        marginX + contentW * 0.65,
+        marginLeft + contentW * 0.65,
         contentW * 0.35,
         y,
-        hdrLineH
+        hdrLineH,
+        metaPt
       );
 
       y += Math.max(0.8, 1.5 * scale);
 
       autoTable(targetDoc, {
         startY: y,
-        margin: { left: marginX, right: marginX, top: topY, bottom: marginBottom },
+        margin: { left: marginLeft, right: marginRight, top: topY, bottom: marginBottom },
         head: [
           [
             'STT',
@@ -1898,38 +1996,30 @@ export async function buildSubmissionSheetsPdfBlob(
       let sy = finalY + Math.max(3, 5.5 * hdrFactor);
 
       targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
-      targetDoc.setFontSize(metaPt);
-      targetDoc.text(
-        'Tổng số học sinh trong danh sách: ..........     Có mặt: ..........     Vắng mặt: ..........',
-        marginX,
-        sy
-      );
+      drawPdfDottedLine(targetDoc, marginLeft, xEnd, sy, metaPt, [
+        { label: 'Tổng số học sinh trong danh sách: ', stopFraction: 0.48 },
+        { label: 'Có mặt: ', stopFraction: 0.74 },
+        { label: 'Vắng mặt: ' },
+      ]);
 
       sy += hdrLineH;
-      targetDoc.text(
-        'Tổng số bài thu: .......... bài     Tổng số tờ giấy làm bài: .......... tờ',
-        marginX,
-        sy
-      );
+      drawPdfDottedLine(targetDoc, marginLeft, xEnd, sy, metaPt, [
+        { label: 'Tổng số bài thu: ', suffix: ' bài', stopFraction: 0.46 },
+        { label: 'Tổng số tờ giấy làm bài: ', suffix: ' tờ' },
+      ]);
 
       sy += hdrLineH;
-      targetDoc.text(
-        'Tình trạng bài thu / các trường hợp đặc biệt: ...............................................................................',
-        marginX,
-        sy
-      );
+      drawPdfDottedLine(targetDoc, marginLeft, xEnd, sy, metaPt, [
+        { label: 'Tình trạng bài thu / các trường hợp đặc biệt: ' },
+      ]);
 
       sy += hdrLineH;
-      targetDoc.text(
-        '.....................................................................................................................................................',
-        marginX,
-        sy
-      );
+      drawPdfDottedLine(targetDoc, marginLeft, xEnd, sy, metaPt, [{ label: '' }]);
 
       sy += Math.max(4, 7.5 * hdrFactor);
 
-      const c1 = marginX + contentW * 0.25;
-      const c2 = marginX + contentW * 0.75;
+      const c1 = marginLeft + contentW * 0.25;
+      const c2 = marginLeft + contentW * 0.75;
 
       targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
       targetDoc.setFontSize(metaPt);
@@ -2170,6 +2260,7 @@ export async function buildGradingSheetsDocxBlob(
       ],
     });
 
+    const metaLineSpacing = Math.max(185, Math.round(fit.hdrPt * 22));
     const metaTable = new Table({
       width: { size: fit.contentWidthDxa, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
@@ -2177,44 +2268,62 @@ export async function buildGradingSheetsDocxBlob(
       rows: [
         new TableRow({
           children: [
-            makeDocxCell(`Điểm thi: ${group.siteName}`, metaLeftW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
-            makeDocxCell(`Phòng thi: ${group.scopeLabel}`, metaRightW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
+            makeMetaDocxCell(
+              'Điểm thi: ',
+              group.siteName,
+              metaLeftW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
+            makeMetaDocxCell(
+              'Phòng thi: ',
+              group.scopeLabel,
+              metaRightW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
           ],
         }),
         new TableRow({
           children: [
-            makeDocxCell(`Lớp: ${classLabel}`, metaClassW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
-            makeDocxCell(`Trường: ${schoolLabel}`, metaSchoolW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
+            makeMetaDocxCell(
+              'Lớp: ',
+              classLabel,
+              metaClassW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
+            makeMetaDocxCell(
+              'Trường: ',
+              schoolLabel,
+              metaSchoolW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
           ],
         }),
         new TableRow({
           children: [
-            makeDocxCell(`Môn thi: ${group.subjectName}`, metaLeftW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
-            makeDocxCell(`Ngày thi: ${formatDateVN(group.examDate)}`, metaRightW, fit.hdrPt, {
-              noBorder: true,
-              padV: metaPadV,
-              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
-            }),
+            makeMetaDocxCell(
+              'Môn thi: ',
+              group.subjectName,
+              metaLeftW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
+            makeMetaDocxCell(
+              'Ngày thi: ',
+              group.examDate ? formatDateVN(group.examDate) : '',
+              metaRightW,
+              fit.hdrPt,
+              metaPadV,
+              metaLineSpacing
+            ),
           ],
         }),
       ],
@@ -2302,7 +2411,7 @@ export async function buildGradingSheetsExcelBlob(
         fitToWidth: 1,
         fitToHeight: 1,
         horizontalCentered: true,
-        margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+        margins: EXCEL_A4_STD_MARGINS,
       },
     });
 
@@ -2475,19 +2584,9 @@ export async function buildGradingSheetsPdfBlob(
 
     const renderGroup = (targetDoc: jsPDF, scale: number): number => {
       const pageW = targetDoc.internal.pageSize.getWidth();
-      const marginX =
-        options.orientation === 'portrait'
-          ? scale >= 0.85
-            ? 14
-            : scale >= 0.68
-              ? 11
-              : 8
-          : scale >= 0.85
-            ? 14
-            : 9;
-      const topY = scale >= 0.85 ? 14 : scale >= 0.68 ? 10 : scale >= 0.5 ? 8 : 5.5;
-      const marginBottom = scale >= 0.85 ? 12 : scale >= 0.68 ? 9 : scale >= 0.5 ? 7 : 5;
-      const contentW = pageW - marginX * 2;
+      const { left: marginLeft, right: marginRight, top: topY, bottom: marginBottom } =
+        getPdfMarginsMm(scale);
+      const contentW = pageW - marginLeft - marginRight;
 
       const hdrFactor = Math.min(1, 0.28 + 0.72 * scale);
       const topHdrPt = Math.max(6.2, (fontSize - 2) * hdrFactor);
@@ -2501,8 +2600,8 @@ export async function buildGradingSheetsPdfBlob(
 
       const leftMaxW = contentW * 0.42;
       const rightMaxW = contentW * 0.54;
-      const leftCenterX = marginX + leftMaxW / 2;
-      const rightCenterX = marginX + contentW - rightMaxW / 2;
+      const leftCenterX = marginLeft + leftMaxW / 2;
+      const rightCenterX = marginLeft + contentW - rightMaxW / 2;
 
       targetDoc.setFontSize(topHdrPt);
       targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
@@ -2539,43 +2638,52 @@ export async function buildGradingSheetsPdfBlob(
       targetDoc.setFontSize(metaPt);
       y = drawTwoColMetaRow(
         targetDoc,
-        `Điểm thi: ${group.siteName}`,
-        `Phòng thi: ${group.scopeLabel}`,
-        marginX,
+        'Điểm thi: ',
+        group.siteName,
+        'Phòng thi: ',
+        group.scopeLabel,
+        marginLeft,
         contentW * 0.62,
-        marginX + contentW * 0.65,
+        marginLeft + contentW * 0.65,
         contentW * 0.35,
         y,
-        hdrLineH
+        hdrLineH,
+        metaPt
       );
       y = drawTwoColMetaRow(
         targetDoc,
-        `Lớp: ${classLabel}`,
-        `Trường: ${schoolLabel}`,
-        marginX,
+        'Lớp: ',
+        classLabel,
+        'Trường: ',
+        schoolLabel,
+        marginLeft,
         contentW * 0.32,
-        marginX + contentW * 0.34,
+        marginLeft + contentW * 0.34,
         contentW * 0.66,
         y,
-        hdrLineH
+        hdrLineH,
+        metaPt
       );
       y = drawTwoColMetaRow(
         targetDoc,
-        `Môn thi: ${group.subjectName}`,
-        `Ngày thi: ${formatDateVN(group.examDate)}`,
-        marginX,
+        'Môn thi: ',
+        group.subjectName,
+        'Ngày thi: ',
+        group.examDate ? formatDateVN(group.examDate) : '',
+        marginLeft,
         contentW * 0.62,
-        marginX + contentW * 0.65,
+        marginLeft + contentW * 0.65,
         contentW * 0.35,
         y,
-        hdrLineH
+        hdrLineH,
+        metaPt
       );
 
       y += Math.max(0.8, 1.5 * scale);
 
       autoTable(targetDoc, {
         startY: y,
-        margin: { left: marginX, right: marginX, top: topY, bottom: marginBottom },
+        margin: { left: marginLeft, right: marginRight, top: topY, bottom: marginBottom },
         head: [
           [
             { content: 'STT', rowSpan: 2 },
@@ -2616,8 +2724,8 @@ export async function buildGradingSheetsPdfBlob(
         .finalY;
       const sy = finalY + Math.max(4, 7.5 * hdrFactor);
 
-      const c1 = marginX + contentW * 0.25;
-      const c2 = marginX + contentW * 0.75;
+      const c1 = marginLeft + contentW * 0.25;
+      const c2 = marginLeft + contentW * 0.75;
 
       targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
       targetDoc.setFontSize(metaPt);
