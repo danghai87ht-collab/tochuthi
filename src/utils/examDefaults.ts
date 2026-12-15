@@ -1,0 +1,310 @@
+import type {
+  EducationLevel,
+  Exam,
+  ExamScheduleItem,
+  ExamSession,
+  ExamSite,
+  ExamSiteMode,
+  SbdConfig,
+  Student,
+  SubjectSiteRoomPlan,
+} from '../types/exam';
+
+export const SITE_MAIN = 'ĐIỂM TRƯỜNG CHÍNH' as const;
+export const SITE_YEN_SON = 'PHÂN HIỆU YÊN SƠN' as const;
+export const ALL_SITES: ExamSite[] = [SITE_MAIN, SITE_YEN_SON];
+
+export const PRIMARY_SUBJECTS: string[] = [
+  'Toán',
+  'Tiếng Việt',
+  'Tiếng Anh',
+  'Tin học',
+  'Khoa học',
+  'Lịch sử và Địa lí',
+  'Công nghệ',
+  'Các môn học khác',
+];
+
+export const SECONDARY_SUBJECTS: string[] = [
+  'Toán',
+  'Ngữ văn',
+  'Tiếng Anh',
+  'Khoa học tự nhiên',
+  'Lịch sử và Địa lí',
+  'Giáo dục công dân',
+  'Tin học',
+  'Công nghệ',
+  'Giáo dục thể chất',
+  'Nghệ thuật',
+  'Giáo dục địa phương',
+  'Các môn học khác',
+];
+
+export function getPresetSubjectsForLevel(level: EducationLevel): string[] {
+  if (level === 'Tiểu học') return PRIMARY_SUBJECTS;
+  if (level === 'THCS') return SECONDARY_SUBJECTS;
+  const merged = new Set([...PRIMARY_SUBJECTS, ...SECONDARY_SUBJECTS]);
+  return Array.from(merged);
+}
+
+export function normalizeSessionLabel(session: string): 'Buổi sáng' | 'Buổi chiều' | 'Buổi tối' {
+  const lower = (session || '').toLowerCase();
+  if (lower.includes('chiều')) return 'Buổi chiều';
+  if (lower.includes('tối')) return 'Buổi tối';
+  return 'Buổi sáng';
+}
+
+export function getSitesForMode(mode: ExamSiteMode | undefined): ExamSite[] {
+  if (mode === 'MAIN_ONLY') return [SITE_MAIN];
+  if (mode === 'YEN_SON_ONLY') return [SITE_YEN_SON];
+  return [SITE_MAIN, SITE_YEN_SON];
+}
+
+export function parseSiteValue(raw: string): ExamSite | 'INVALID' | '' {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const norm = trimmed
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ');
+
+  if (
+    norm === 'diem truong chinh' ||
+    norm === 'truong chinh' ||
+    norm === 'diem chinh' ||
+    norm === 'co so chinh'
+  ) {
+    return SITE_MAIN;
+  }
+  if (
+    norm === 'phan hieu yen son' ||
+    norm === 'diem yen son' ||
+    norm === 'yen son' ||
+    norm === 'phan hieu'
+  ) {
+    return SITE_YEN_SON;
+  }
+  return 'INVALID';
+}
+
+export function parseLevelValue(raw: string): 'Tiểu học' | 'THCS' | '' {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const norm = trimmed
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+  if (norm.includes('tieu hoc') || norm === 'th') return 'Tiểu học';
+  if (norm.includes('thcs') || norm.includes('trung hoc co so')) return 'THCS';
+  return '';
+}
+
+export function inferLevelFromClassName(className: string): 'Tiểu học' | 'THCS' | '' {
+  const match = (className || '').trim().match(/^(\d+)/);
+  if (!match) return '';
+  const grade = Number(match[1]);
+  if (grade >= 1 && grade <= 5) return 'Tiểu học';
+  if (grade >= 6 && grade <= 9) return 'THCS';
+  return '';
+}
+
+export function defaultSbdForSite(site: ExamSite, legacy?: SbdConfig): SbdConfig {
+  if (site === SITE_MAIN) {
+    return {
+      prefix: legacy?.prefix ?? '',
+      startNumber: legacy?.startNumber ?? 1,
+      digitCount: legacy?.digitCount ?? 3,
+      sortBy: legacy?.sortBy ?? 'name',
+      confirmed: legacy?.confirmed ?? false,
+      confirmedAt: legacy?.confirmedAt,
+    };
+  }
+  return {
+    prefix: '',
+    startNumber: 101,
+    digitCount: 3,
+    sortBy: legacy?.sortBy ?? 'name',
+    confirmed: false,
+  };
+}
+
+export function normalizeExam(raw: Exam): Exam {
+  const siteMode: ExamSiteMode = raw.siteMode ?? 'BOTH';
+  const defaultSites = getSitesForMode(siteMode);
+
+  const subjects: ExamScheduleItem[] =
+    raw.subjects && raw.subjects.length > 0
+      ? raw.subjects.map((sub) => ({
+          ...sub,
+          sites: sub.sites && sub.sites.length > 0 ? sub.sites : defaultSites,
+        }))
+      : [
+          {
+            id: `${raw.id}_sched_1`,
+            subjectName: raw.subject || 'Toán',
+            level: raw.level || 'THCS',
+            grade: raw.grade || 'Tất cả',
+            examDate: raw.examDate,
+            session: normalizeSessionLabel(raw.session),
+            startTime: raw.startTime || '07:30',
+            durationMinutes: raw.durationMinutes || 90,
+            sites: defaultSites,
+            locationNote:
+              siteMode === 'BOTH'
+                ? 'Cả hai điểm thi'
+                : defaultSites[0],
+          },
+        ];
+
+  const sbdBySite: Record<ExamSite, SbdConfig> = raw.sbdBySite
+    ? {
+        [SITE_MAIN]: raw.sbdBySite[SITE_MAIN] ?? defaultSbdForSite(SITE_MAIN, raw.sbdConfig),
+        [SITE_YEN_SON]: raw.sbdBySite[SITE_YEN_SON] ?? defaultSbdForSite(SITE_YEN_SON, raw.sbdConfig),
+      }
+    : {
+        [SITE_MAIN]: defaultSbdForSite(SITE_MAIN, raw.sbdConfig),
+        [SITE_YEN_SON]: defaultSbdForSite(SITE_YEN_SON),
+      };
+
+  const roomPlans: Record<string, SubjectSiteRoomPlan> = { ...(raw.roomPlans ?? {}) };
+
+  // Legacy migration: if old exam had rooms without roomPlans, map into first schedule & MAIN site
+  if (Object.keys(roomPlans).length === 0 && raw.roomConfig?.rooms?.length > 0 && subjects[0]) {
+    const planKey = `${subjects[0].id}__${SITE_MAIN}`;
+    roomPlans[planKey] = {
+      id: planKey,
+      scheduleId: subjects[0].id,
+      site: SITE_MAIN,
+      method: raw.roomConfig.method,
+      roomCount: raw.roomConfig.roomCount,
+      maxPerRoom: raw.roomConfig.maxPerRoom,
+      roomPrefix: raw.roomConfig.roomPrefix,
+      rooms: raw.roomConfig.rooms,
+      assignments: {},
+      locked: raw.roomConfig.locked,
+      lockedAt: raw.roomConfig.lockedAt,
+    };
+  }
+
+  return {
+    ...raw,
+    organizationMode: raw.organizationMode ?? (subjects.length > 1 ? 'school_wide' : 'single'),
+    siteMode,
+    subjects,
+    sbdBySite,
+    roomPlans,
+  };
+}
+
+export function getPlanKey(scheduleId: string, site: ExamSite): string {
+  return `${scheduleId}__${site}`;
+}
+
+export function getStudentsForScheduleAndSite(
+  students: Student[],
+  schedule: ExamScheduleItem,
+  site: ExamSite,
+  filterByGrade = true
+): Student[] {
+  const siteStudents = students.filter((s) => (s.site || '') === site);
+  if (!filterByGrade) return siteStudents;
+
+  const gradeStr = (schedule.grade || '').trim();
+  if (
+    !gradeStr ||
+    gradeStr.toLowerCase().includes('tất cả') ||
+    gradeStr.toLowerCase().includes('toàn')
+  ) {
+    // Still check level if schedule is strictly Tiểu học or THCS and students have level
+    if (schedule.level === 'Cả hai') return siteStudents;
+    return siteStudents.filter((s) => {
+      const stuLevel = s.level || inferLevelFromClassName(s.className);
+      return !stuLevel || stuLevel === schedule.level;
+    });
+  }
+
+  const gradeNumbers = gradeStr.match(/\d+/g);
+  if (!gradeNumbers || gradeNumbers.length === 0) {
+    return siteStudents;
+  }
+
+  const allowedGrades = new Set(gradeNumbers);
+  return siteStudents.filter((s) => {
+    const clsMatch = (s.className || '').trim().match(/^(\d+)/);
+    if (!clsMatch) return true; // Keep if class name has no grade prefix
+    return allowedGrades.has(clsMatch[1]);
+  });
+}
+
+function timeToMinutes(hhmm: string): number {
+  const parts = (hhmm || '07:30').split(':');
+  const h = Number(parts[0]) || 0;
+  const m = Number(parts[1]) || 0;
+  return h * 60 + m;
+}
+
+export interface ScheduleConflict {
+  scheduleA: ExamScheduleItem;
+  scheduleB: ExamScheduleItem;
+  site: ExamSite;
+  overlappingRooms: string[];
+  message: string;
+}
+
+export function detectScheduleRoomConflicts(exam: Exam): ScheduleConflict[] {
+  const normalized = normalizeExam(exam);
+  const subjects = normalized.subjects || [];
+  const plans = normalized.roomPlans || {};
+  const conflicts: ScheduleConflict[] = [];
+
+  for (let i = 0; i < subjects.length; i++) {
+    for (let j = i + 1; j < subjects.length; j++) {
+      const a = subjects[i];
+      const b = subjects[j];
+      if (!a.examDate || !b.examDate || a.examDate !== b.examDate) continue;
+
+      const aStart = timeToMinutes(a.startTime);
+      const aEnd = aStart + (Number(a.durationMinutes) || 60);
+      const bStart = timeToMinutes(b.startTime);
+      const bEnd = bStart + (Number(b.durationMinutes) || 60);
+
+      const timeOverlaps = aStart < bEnd && bStart < aEnd;
+      if (!timeOverlaps) continue;
+
+      const sharedSites = a.sites.filter((s) => b.sites.includes(s));
+      for (const site of sharedSites) {
+        const planA = plans[getPlanKey(a.id, site)];
+        const planB = plans[getPlanKey(b.id, site)];
+        const roomNamesA = new Set((planA?.rooms || []).map((r) => r.name.trim().toLowerCase()));
+        const overlappingRooms = (planB?.rooms || [])
+          .filter((r) => roomNamesA.has(r.name.trim().toLowerCase()))
+          .map((r) => r.name);
+
+        const message =
+          overlappingRooms.length > 0
+            ? `Cảnh báo trùng phòng tại ${site}: ${overlappingRooms.join(', ')} được phân công cho cả "${a.subjectName}" và "${b.subjectName}" vào ${a.examDate} (${a.startTime}).`
+            : `Cảnh báo trùng giờ thi tại ${site}: "${a.subjectName}" (${a.startTime}) và "${b.subjectName}" (${b.startTime}) thi trùng khung giờ ngày ${a.examDate}.`;
+
+        conflicts.push({
+          scheduleA: a,
+          scheduleB: b,
+          site,
+          overlappingRooms,
+          message,
+        });
+      }
+    }
+  }
+
+  return conflicts;
+}
+
+export function computeEndTime(startTime: string, durationMinutes: number): string {
+  const total = timeToMinutes(startTime) + (Number(durationMinutes) || 60);
+  const h = Math.floor(total / 60) % 24;
+  const m = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Tổ chức thi – Trường TH&THCS Ba Vì",
+  "description": "Phần mềm quản lý và tổ chức kỳ thi cục bộ dành cho Trường TH&THCS Ba Vì: quản lý kỳ thi, danh sách thí sinh, đánh số báo danh, chia phòng thi, phiếu thu bài, phiếu chấm bài và xuất Word, Excel, PDF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
