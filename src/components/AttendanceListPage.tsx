@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Search } from 'lucide-react';
 import type { Exam, ExamSite, ExportOptions, FormRecord, Student } from '../types/exam';
 import { formatDateVN, sortStudentsBySbd } from '../utils/examAlgorithms';
@@ -15,6 +15,7 @@ import {
   exportAttendanceListDocx,
   exportAttendanceListExcel,
   exportAttendanceListPdf,
+  getPrintFitStyles,
   type AttendanceExportRoomGroup,
 } from '../utils/exporters';
 import { ExportToolbar } from './ExportToolbar';
@@ -436,6 +437,12 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
               style={{
                 maxWidth: exportOptions.orientation === 'landscape' ? '1060px' : '820px',
                 fontSize: `${exportOptions.fontSize}pt`,
+                ...(getPrintFitStyles(
+                  group.students.length,
+                  exportOptions.orientation,
+                  exportOptions.fontSize,
+                  'attendance'
+                ) as CSSProperties),
               }}
             >
               {/* Header 2 columns - no borders */}

@@ -15,6 +15,7 @@ import {
   WidthType,
 } from 'docx';
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import { saveAs } from './download';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -22,15 +23,34 @@ import type {
   Exam,
   ExamRoom,
   ExamSite,
+  ExportFontSize,
   ExportOptions,
+  GradingEntry,
   GradingSheet,
+  PaperOrientation,
   Student,
   SubmissionSheet,
+  SubmissionSheetEntry,
 } from '../types/exam';
 import { extractBirthYear, formatDateVN, sortStudentsBySbd } from './examAlgorithms';
-import { SITE_MAIN } from './examDefaults';
+import {
+  ALL_SITES,
+  getPlanKey,
+  getStudentsForScheduleAndSite,
+  normalizeExam,
+  normalizeSessionLabel,
+  SITE_MAIN,
+} from './examDefaults';
+import {
+  buildExamMinutesDocxBlob,
+  buildExamMinutesExcelBlob,
+  buildExamMinutesPdfBlob,
+  collectDefaultMinutesContexts,
+  EXAM_MINUTES_TEMPLATES,
+} from './minutesExporters';
 
-const SCHOOL_HEADER = 'TRƯỜNG TH&THCS BA VÌ';
+const PDF_FONT_FAMILY = 'NotoSerif';
+const SCALE_STEPS = [1.0, 0.92, 0.85, 0.78, 0.72, 0.66, 0.6, 0.54, 0.48, 0.42, 0.36, 0.31];
 
 let cachedFonts: {
   regular: string;
@@ -49,13 +69,21 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+async function fetchFontBuffer(url: string): Promise<ArrayBuffer> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Không thể tải phông chữ PDF (${url}): HTTP ${res.status}`);
+  }
+  return res.arrayBuffer();
+}
+
 async function loadPdfFonts() {
   if (cachedFonts) return cachedFonts;
   const [regBuf, boldBuf, italicBuf, boldItalicBuf] = await Promise.all([
-    fetch('/fonts/LiberationSerif-Regular.ttf').then((r) => r.arrayBuffer()),
-    fetch('/fonts/LiberationSerif-Bold.ttf').then((r) => r.arrayBuffer()),
-    fetch('/fonts/LiberationSerif-Italic.ttf').then((r) => r.arrayBuffer()),
-    fetch('/fonts/LiberationSerif-BoldItalic.ttf').then((r) => r.arrayBuffer()),
+    fetchFontBuffer('/fonts/NotoSerif-Regular.ttf'),
+    fetchFontBuffer('/fonts/NotoSerif-Bold.ttf'),
+    fetchFontBuffer('/fonts/NotoSerif-Italic.ttf'),
+    fetchFontBuffer('/fonts/NotoSerif-BoldItalic.ttf'),
   ]);
   cachedFonts = {
     regular: arrayBufferToBase64(regBuf),
@@ -74,23 +102,115 @@ async function createVietnamesePdf(orientation: 'portrait' | 'landscape'): Promi
     format: 'a4',
   });
 
-  doc.addFileToVFS('LiberationSerif-Regular.ttf', fonts.regular);
-  doc.addFont('LiberationSerif-Regular.ttf', 'LiberationSerif', 'normal');
+  doc.addFileToVFS('NotoSerif-Regular.ttf', fonts.regular);
+  doc.addFont('NotoSerif-Regular.ttf', PDF_FONT_FAMILY, 'normal');
 
-  doc.addFileToVFS('LiberationSerif-Bold.ttf', fonts.bold);
-  doc.addFont('LiberationSerif-Bold.ttf', 'LiberationSerif', 'bold');
+  doc.addFileToVFS('NotoSerif-Bold.ttf', fonts.bold);
+  doc.addFont('NotoSerif-Bold.ttf', PDF_FONT_FAMILY, 'bold');
 
-  doc.addFileToVFS('LiberationSerif-Italic.ttf', fonts.italic);
-  doc.addFont('LiberationSerif-Italic.ttf', 'LiberationSerif', 'italic');
+  doc.addFileToVFS('NotoSerif-Italic.ttf', fonts.italic);
+  doc.addFont('NotoSerif-Italic.ttf', PDF_FONT_FAMILY, 'italic');
 
-  doc.addFileToVFS('LiberationSerif-BoldItalic.ttf', fonts.boldItalic);
-  doc.addFont('LiberationSerif-BoldItalic.ttf', 'LiberationSerif', 'bolditalic');
+  doc.addFileToVFS('NotoSerif-BoldItalic.ttf', fonts.boldItalic);
+  doc.addFont('NotoSerif-BoldItalic.ttf', PDF_FONT_FAMILY, 'bolditalic');
 
-  doc.setFont('LiberationSerif', 'normal');
+  doc.setFont(PDF_FONT_FAMILY, 'normal');
   return doc;
 }
 
-function sanitizeFileName(name: string): string {
+function drawWrappedCenterLines(
+  doc: jsPDF,
+  lines: string[],
+  centerX: number,
+  startY: number,
+  maxWidth: number,
+  lineHeightMm: number
+): number {
+  let y = startY;
+  for (const raw of lines) {
+    const wrapped = doc.splitTextToSize(raw, maxWidth) as string[];
+    for (const seg of wrapped) {
+      doc.text(seg, centerX, y, { align: 'center' });
+      y += lineHeightMm;
+    }
+  }
+  return y;
+}
+
+function drawTwoColMetaRow(
+  doc: jsPDF,
+  leftText: string,
+  rightText: string,
+  leftX: number,
+  leftMaxW: number,
+  rightX: number,
+  rightMaxW: number,
+  startY: number,
+  lineHeightMm: number
+): number {
+  const leftLines = doc.splitTextToSize(leftText, leftMaxW) as string[];
+  const rightLines = doc.splitTextToSize(rightText, rightMaxW) as string[];
+  const maxLines = Math.max(leftLines.length, rightLines.length, 1);
+
+  for (let i = 0; i < maxLines; i += 1) {
+    const y = startY + i * lineHeightMm;
+    if (leftLines[i]) doc.text(leftLines[i], leftX, y);
+    if (rightLines[i]) doc.text(rightLines[i], rightX, y);
+  }
+  return startY + maxLines * lineHeightMm;
+}
+
+/**
+ * Picks the largest scale in SCALE_STEPS so that renderGroup(scratch, scale)
+ * fits entirely inside 1 single A4 page (table + header + footer/signatures).
+ */
+function findBestSinglePagePdfScale(
+  scratch: jsPDF,
+  renderAtScale: (doc: jsPDF, scale: number) => number
+): number {
+  const pageH = scratch.internal.pageSize.getHeight();
+  for (const scale of SCALE_STEPS) {
+    const marginBottom = scale >= 0.85 ? 12 : scale >= 0.68 ? 9 : scale >= 0.5 ? 7 : 5;
+    const beforePages = scratch.getNumberOfPages();
+    scratch.addPage();
+    const bottomY = renderAtScale(scratch, scale);
+    const afterPages = scratch.getNumberOfPages();
+    if (afterPages - beforePages === 1 && bottomY <= pageH - marginBottom) {
+      return scale;
+    }
+  }
+  return SCALE_STEPS[SCALE_STEPS.length - 1];
+}
+
+export function getPrintFitStyles(
+  rowCount: number,
+  orientation: PaperOrientation,
+  baseFontSize: number,
+  kind: 'attendance' | 'submission' | 'grading'
+): Record<string, string> {
+  // Available print height (mm) inside @page margin: 8mm top + 8mm bottom
+  const pageH = orientation === 'landscape' ? 210 - 16 : 297 - 16;
+  const fixedReserve = kind === 'attendance' ? 44 : kind === 'submission' ? 84 : 58;
+  const availTableH = Math.max(60, pageH - fixedReserve);
+  const effectiveRows = rowCount + (kind === 'grading' ? 2.4 : 1.4);
+
+  // Ideal height per row at 1.0 scale ≈ 7.2mm (or 8.2mm at 14pt)
+  const idealRowH = baseFontSize >= 14 ? 8.2 : 7.4;
+  const neededH = effectiveRows * idealRowH;
+  const ratio = neededH > availTableH ? Math.max(0.36, availTableH / neededH) : 1;
+
+  const printFontPt = Math.max(5.5, Number((baseFontSize * Math.min(1, ratio * 1.04)).toFixed(1)));
+  const cellPyPx = Math.max(1, Math.round(5 * Math.pow(ratio, 1.35)));
+  const sheetPadMm = ratio >= 0.9 ? 8 : ratio >= 0.72 ? 5 : 3;
+
+  return {
+    '--print-font-size': `${printFontPt}pt`,
+    '--print-cell-py': `${cellPyPx}px`,
+    '--print-sheet-pad': `${sheetPadMm}mm`,
+  };
+}
+
+export function sanitizeFileName(name: string): string {
   return name
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -148,7 +268,7 @@ function makeRun(
   return new TextRun({
     text,
     font: 'Times New Roman',
-    size: sizePt * 2,
+    size: Math.round(sizePt * 2),
     bold: opts?.bold ?? false,
     italics: opts?.italics ?? false,
     color: '000000',
@@ -179,8 +299,15 @@ function makeDocxCell(
     noBorder?: boolean;
     rowSpan?: number;
     columnSpan?: number;
+    padV?: number;
+    padH?: number;
+    lineSpacingDxa?: number;
+    keepNext?: boolean;
   }
 ): TableCell {
+  const padV = opts?.padV ?? 55;
+  const padH = opts?.padH ?? 80;
+  const lineDxa = opts?.lineSpacingDxa ?? Math.max(190, Math.round(sizePt * 20 * 1.15));
   return new TableCell({
     width: { size: widthDxa, type: WidthType.DXA },
     verticalAlign: VerticalAlign.CENTER,
@@ -189,27 +316,154 @@ function makeDocxCell(
     rowSpan: opts?.rowSpan,
     columnSpan: opts?.columnSpan,
     margins: {
-      top: 70,
-      bottom: 70,
-      left: 90,
-      right: 90,
+      top: padV,
+      bottom: padV,
+      left: padH,
+      right: padH,
     },
     children: [
       new Paragraph({
         alignment: opts?.align ?? AlignmentType.LEFT,
-        spacing: { before: 0, after: 0, line: 260 },
+        keepNext: opts?.keepNext,
+        spacing: { before: 0, after: 0, line: lineDxa },
         children: [makeRun(text, sizePt, { bold: opts?.bold, italics: opts?.italics })],
       }),
     ],
   });
 }
 
-function getDocxContentWidthDxa(orientation: 'portrait' | 'landscape'): number {
-  const mm = orientation === 'portrait' ? 175 : 264;
-  return convertMillimetersToTwip(mm);
+interface DocxFitLayout {
+  scale: number;
+  bodyPt: number;
+  hdrPt: number;
+  cellPadV: number;
+  cellPadH: number;
+  lineSpacingDxa: number;
+  marginTopMm: number;
+  marginBottomMm: number;
+  marginLeftMm: number;
+  marginRightMm: number;
+  contentWidthDxa: number;
+  sigGapDxa: number;
 }
 
-function buildDocxSectionProperties(orientation: 'portrait' | 'landscape') {
+function estimateRowLines(
+  cells: string[],
+  colWidthsDxa: number[],
+  fontPt: number,
+  padH: number
+): number {
+  let maxLines = 1;
+  for (let i = 0; i < cells.length; i += 1) {
+    const text = cells[i] || '';
+    if (!text) continue;
+    const innerW = Math.max(200, (colWidthsDxa[i] || 800) - padH * 2);
+    const charsPerLine = Math.max(4, Math.floor(innerW / (fontPt * 10.6)));
+    const lines = Math.max(1, Math.ceil(text.length / charsPerLine));
+    if (lines > maxLines) maxLines = lines;
+  }
+  return maxLines;
+}
+
+function computeDocxFitLayout(params: {
+  orientation: PaperOrientation;
+  baseFontPt: number;
+  colWeights: number[];
+  headerRowTexts: string[][];
+  dataRowTexts: string[][];
+  extraFixedBlocksAtScale1Dxa: number;
+  sigGapAtScale1Dxa: number;
+}): DocxFitLayout {
+  const pageWidthMm = params.orientation === 'portrait' ? 210 : 297;
+  const pageHeightMm = params.orientation === 'portrait' ? 297 : 210;
+
+  for (const scale of SCALE_STEPS) {
+    const marginTopMm = scale >= 0.88 ? 14 : scale >= 0.72 ? 10 : scale >= 0.5 ? 7 : 5;
+    const marginBottomMm = marginTopMm;
+    const marginLeftMm =
+      params.orientation === 'portrait'
+        ? scale >= 0.85
+          ? 16
+          : scale >= 0.5
+            ? 11
+            : 9
+        : scale >= 0.85
+          ? 14
+          : 9;
+    const marginRightMm = scale >= 0.85 ? 13 : 9;
+
+    const contentWidthDxa = convertMillimetersToTwip(pageWidthMm - marginLeftMm - marginRightMm);
+    const printableHeightDxa = convertMillimetersToTwip(pageHeightMm - marginTopMm - marginBottomMm);
+
+    const bodyPt = Math.max(5, Math.round(params.baseFontPt * scale * 2) / 2);
+    const hdrPt = Math.max(
+      6.5,
+      Math.round(params.baseFontPt * Math.min(1, 0.28 + 0.72 * scale) * 2) / 2
+    );
+    const cellPadV = Math.max(5, Math.round(62 * scale));
+    const cellPadH = Math.max(35, Math.round(85 * scale));
+    const lineSpacingDxa = Math.max(120, Math.round(bodyPt * 20 * 1.12));
+    const sigGapDxa = Math.max(160, Math.round(params.sigGapAtScale1Dxa * scale));
+
+    const colWidths = params.colWeights.map((w) => Math.floor(contentWidthDxa * w));
+
+    let tableHeightDxa = 0;
+    for (const hRow of params.headerRowTexts) {
+      const lines = estimateRowLines(hRow, colWidths, bodyPt, cellPadH);
+      tableHeightDxa += lines * lineSpacingDxa + cellPadV * 2 + 24;
+    }
+    for (const dRow of params.dataRowTexts) {
+      const lines = estimateRowLines(dRow, colWidths, bodyPt, cellPadH);
+      tableHeightDxa += lines * lineSpacingDxa + cellPadV * 2 + 20;
+    }
+
+    const fixedHeightDxa =
+      Math.round(params.extraFixedBlocksAtScale1Dxa * Math.min(1, 0.25 + 0.75 * scale)) +
+      sigGapDxa;
+
+    // Keep 9% safety buffer so Word/LibreOffice never spill footer or signature to page 2
+    if (tableHeightDxa + fixedHeightDxa <= printableHeightDxa * 0.91) {
+      return {
+        scale,
+        bodyPt,
+        hdrPt,
+        cellPadV,
+        cellPadH,
+        lineSpacingDxa,
+        marginTopMm,
+        marginBottomMm,
+        marginLeftMm,
+        marginRightMm,
+        contentWidthDxa,
+        sigGapDxa,
+      };
+    }
+  }
+
+  // Tightest fallback
+  const minScale = SCALE_STEPS[SCALE_STEPS.length - 1];
+  const marginTopMm = 5;
+  const marginLeftMm = 9;
+  const marginRightMm = 9;
+  const contentWidthDxa = convertMillimetersToTwip(pageWidthMm - marginLeftMm - marginRightMm);
+  const bodyPt = Math.max(5, Math.round(params.baseFontPt * minScale * 2) / 2);
+  return {
+    scale: minScale,
+    bodyPt,
+    hdrPt: Math.max(6.5, Math.round(params.baseFontPt * (0.28 + 0.72 * minScale) * 2) / 2),
+    cellPadV: 5,
+    cellPadH: 35,
+    lineSpacingDxa: Math.max(120, Math.round(bodyPt * 20 * 1.12)),
+    marginTopMm,
+    marginBottomMm: marginTopMm,
+    marginLeftMm,
+    marginRightMm,
+    contentWidthDxa,
+    sigGapDxa: 160,
+  };
+}
+
+function buildDocxSectionProperties(fit: DocxFitLayout, orientation: PaperOrientation) {
   return {
     page: {
       size: {
@@ -219,10 +473,10 @@ function buildDocxSectionProperties(orientation: 'portrait' | 'landscape') {
           orientation === 'landscape' ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
       },
       margin: {
-        top: convertMillimetersToTwip(18),
-        bottom: convertMillimetersToTwip(18),
-        left: convertMillimetersToTwip(orientation === 'portrait' ? 20 : 18),
-        right: convertMillimetersToTwip(15),
+        top: convertMillimetersToTwip(fit.marginTopMm),
+        bottom: convertMillimetersToTwip(fit.marginBottomMm),
+        left: convertMillimetersToTwip(fit.marginLeftMm),
+        right: convertMillimetersToTwip(fit.marginRightMm),
       },
     },
   };
@@ -231,7 +485,8 @@ function buildDocxSectionProperties(orientation: 'portrait' | 'landscape') {
 function buildSignatureTableDocx(
   columns: { title: string; subtitle?: string; name?: string }[],
   totalWidthDxa: number,
-  sizePt: number
+  sizePt: number,
+  sigGapDxa = 480
 ): Table {
   const colWidth = Math.floor(totalWidthDxa / columns.length);
   return new Table({
@@ -249,12 +504,14 @@ function buildSignatureTableDocx(
               children: [
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
-                  spacing: { before: 120, after: 40 },
+                  keepNext: true,
+                  spacing: { before: Math.round(sigGapDxa * 0.2), after: 30 },
                   children: [makeRun(col.title, sizePt, { bold: true })],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
-                  spacing: { before: 0, after: 560 },
+                  keepNext: true,
+                  spacing: { before: 0, after: sigGapDxa },
                   children: [
                     makeRun(col.subtitle ?? '(Ký và ghi rõ họ tên)', sizePt - 1, { italics: true }),
                   ],
@@ -273,7 +530,7 @@ function buildSignatureTableDocx(
 }
 
 // ============================================================================
-// 1. DANH SÁCH HỌC SINH DỰ THI (Danh sách dán phòng thi - Theo biểu mẫu chuẩn)
+// 1. DANH SÁCH HỌC SINH DỰ THI (Danh sách dán phòng thi - Tự căn 1 trang A4)
 // ============================================================================
 
 export interface AttendanceExportRoomGroup {
@@ -287,33 +544,92 @@ export interface AttendanceExportRoomGroup {
   students: Student[];
 }
 
-export async function exportAttendanceListDocx(
+export async function buildAttendanceListDocxBlob(
   exam: Exam,
   groups: AttendanceExportRoomGroup[],
   options: ExportOptions
-): Promise<void> {
-  const sizePt = options.fontSize;
-  const contentWidth = getDocxContentWidthDxa(options.orientation);
-  // TT | Số báo danh | Họ và tên thí sinh | Ngày tháng năm sinh | Lớp | Ghi chú
-  const weights = [0.06, 0.12, 0.30, 0.16, 0.22, 0.14];
-  const colWidths = weights.map((w) => Math.floor(contentWidth * w));
-  colWidths[2] += contentWidth - colWidths.reduce((a, b) => a + b, 0);
-
-  const leftHeaderW = Math.floor(contentWidth * 0.44);
-  const rightHeaderW = contentWidth - leftHeaderW;
+): Promise<Blob> {
+  if (groups.length === 0) {
+    throw new Error('Không có danh sách thí sinh dự thi để xuất tệp Word.');
+  }
+  const basePt = options.fontSize;
+  const weights = [0.06, 0.12, 0.3, 0.16, 0.22, 0.14];
 
   const sections = groups.map((group) => {
     const sorted = sortStudentsBySbd(group.students);
+    const dataRowTexts = sorted.map((s, idx) => [
+      String(idx + 1),
+      s.sbd || '',
+      s.fullName,
+      s.dob,
+      s.className ? `Lớp ${s.className}` : s.school || '',
+      s.note || '',
+    ]);
+
+    const fit = computeDocxFitLayout({
+      orientation: options.orientation,
+      baseFontPt: basePt,
+      colWeights: weights,
+      headerRowTexts: [
+        ['TT', 'Số báo danh', 'Họ và tên thí sinh', 'Ngày tháng năm sinh', 'Lớp', 'Ghi chú'],
+      ],
+      dataRowTexts,
+      extraFixedBlocksAtScale1Dxa: 2300,
+      sigGapAtScale1Dxa: 360,
+    });
+
+    const colWidths = weights.map((w) => Math.floor(fit.contentWidthDxa * w));
+    colWidths[2] += fit.contentWidthDxa - colWidths.reduce((a, b) => a + b, 0);
+
+    const leftHeaderW = Math.floor(fit.contentWidthDxa * 0.44);
+    const rightHeaderW = fit.contentWidthDxa - leftHeaderW;
+
     const headerRow = new TableRow({
       tableHeader: true,
       cantSplit: true,
       children: [
-        makeDocxCell('TT', colWidths[0], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Số báo danh', colWidths[1], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Họ và tên thí sinh', colWidths[2], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Ngày tháng năm sinh', colWidths[3], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Lớp', colWidths[4], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Ghi chú', colWidths[5], sizePt, { bold: true, align: AlignmentType.CENTER }),
+        makeDocxCell('TT', colWidths[0], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Số báo danh', colWidths[1], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Họ và tên thí sinh', colWidths[2], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Ngày tháng năm sinh', colWidths[3], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Lớp', colWidths[4], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Ghi chú', colWidths[5], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
       ],
     });
 
@@ -321,23 +637,48 @@ export async function exportAttendanceListDocx(
       new TableRow({
         cantSplit: true,
         children: [
-          makeDocxCell(String(idx + 1), colWidths[0], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell(s.sbd || '', colWidths[1], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell(s.fullName, colWidths[2], sizePt, { align: AlignmentType.LEFT }),
-          makeDocxCell(s.dob, colWidths[3], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell(
-            s.className ? `Lớp ${s.className}` : s.school || '',
-            colWidths[4],
-            sizePt,
-            { align: AlignmentType.CENTER }
-          ),
-          makeDocxCell(s.note || '', colWidths[5], sizePt, { align: AlignmentType.LEFT }),
+          makeDocxCell(String(idx + 1), colWidths[0], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell(s.sbd || '', colWidths[1], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell(s.fullName, colWidths[2], fit.bodyPt, {
+            align: AlignmentType.LEFT,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell(s.dob, colWidths[3], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell(s.className ? `Lớp ${s.className}` : s.school || '', colWidths[4], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell(s.note || '', colWidths[5], fit.bodyPt, {
+            align: AlignmentType.LEFT,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
         ],
       })
     );
 
     const headerTable = new Table({
-      width: { size: contentWidth, type: WidthType.DXA },
+      width: { size: fit.contentWidthDxa, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
       borders: NO_BORDERS,
       rows: [
@@ -351,22 +692,20 @@ export async function exportAttendanceListDocx(
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 0, after: 20 },
-                  children: [makeRun('ỦY BAN NHÂN XÃ BA VÌ', sizePt, { bold: true })],
+                  children: [makeRun('ỦY BAN NHÂN XÃ BA VÌ', fit.hdrPt, { bold: true })],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 0, after: 20 },
-                  children: [makeRun('TRƯỜNG TH&THCS BA VÌ', sizePt, { bold: true })],
+                  children: [makeRun('TRƯỜNG TH&THCS BA VÌ', fit.hdrPt, { bold: true })],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 0, after: 0 },
                   children: [
-                    makeRun(
-                      `ĐỊA ĐIỂM THI: ${group.siteName || '.........'}`,
-                      sizePt,
-                      { bold: true }
-                    ),
+                    makeRun(`ĐỊA ĐIỂM THI: ${group.siteName || '.........'}`, fit.hdrPt, {
+                      bold: true,
+                    }),
                   ],
                 }),
               ],
@@ -378,12 +717,12 @@ export async function exportAttendanceListDocx(
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 0, after: 20 },
-                  children: [makeRun('DANH SÁCH HỌC SINH DỰ THI', sizePt + 1, { bold: true })],
+                  children: [makeRun('DANH SÁCH HỌC SINH DỰ THI', fit.hdrPt + 1, { bold: true })],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
-                  spacing: { before: 0, after: 140 },
-                  children: [makeRun(`KỲ THI ${exam.name}`, sizePt, { bold: true })],
+                  spacing: { before: 0, after: Math.round(110 * fit.scale) },
+                  children: [makeRun(`KỲ THI ${exam.name}`, fit.hdrPt, { bold: true })],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
@@ -391,7 +730,7 @@ export async function exportAttendanceListDocx(
                   children: [
                     makeRun(
                       `Môn thi: ${group.subjectName}          Phòng thi số: ${group.roomLabel}`,
-                      sizePt,
+                      fit.hdrPt,
                       { bold: true }
                     ),
                   ],
@@ -403,11 +742,12 @@ export async function exportAttendanceListDocx(
       ],
     });
 
-    const footerLeftW = Math.floor(contentWidth * 0.55);
-    const footerRightW = contentWidth - footerLeftW;
+    const footerLeftW = Math.floor(fit.contentWidthDxa * 0.55);
+    const footerRightW = fit.contentWidthDxa - footerLeftW;
+    const footerBefore = Math.max(40, Math.round(120 * fit.scale));
 
     const footerTable = new Table({
-      width: { size: contentWidth, type: WidthType.DXA },
+      width: { size: fit.contentWidthDxa, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
       borders: NO_BORDERS,
       rows: [
@@ -420,12 +760,9 @@ export async function exportAttendanceListDocx(
               children: [
                 new Paragraph({
                   alignment: AlignmentType.LEFT,
-                  spacing: { before: 140, after: 0 },
+                  spacing: { before: footerBefore, after: 0 },
                   children: [
-                    makeRun(
-                      `Bảng này có ${sorted.length} thí sinh đủ ĐK dự thi`,
-                      sizePt
-                    ),
+                    makeRun(`Bảng này có ${sorted.length} thí sinh đủ ĐK dự thi`, fit.hdrPt),
                   ],
                 }),
               ],
@@ -436,19 +773,18 @@ export async function exportAttendanceListDocx(
               children: [
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
-                  spacing: { before: 140, after: 40 },
+                  keepNext: true,
+                  spacing: { before: footerBefore, after: 30 },
                   children: [
-                    makeRun(
-                      'Ba Vì, ngày ...... tháng ...... năm ......',
-                      sizePt,
-                      { italics: true }
-                    ),
+                    makeRun('Ba Vì, ngày ...... tháng ...... năm ......', fit.hdrPt, {
+                      italics: true,
+                    }),
                   ],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 0, after: 0 },
-                  children: [makeRun('TRƯỞNG BAN COI THI', sizePt, { bold: true })],
+                  children: [makeRun('TRƯỞNG BAN COI THI', fit.hdrPt, { bold: true })],
                 }),
               ],
             }),
@@ -458,12 +794,18 @@ export async function exportAttendanceListDocx(
     });
 
     return {
-      properties: buildDocxSectionProperties(options.orientation),
+      properties: buildDocxSectionProperties(fit, options.orientation),
       children: [
         headerTable,
-        new Paragraph({ spacing: { before: 100, after: 80 }, children: [] }),
+        new Paragraph({
+          spacing: {
+            before: Math.max(30, Math.round(80 * fit.scale)),
+            after: Math.max(30, Math.round(60 * fit.scale)),
+          },
+          children: [],
+        }),
         new Table({
-          width: { size: contentWidth, type: WidthType.DXA },
+          width: { size: fit.contentWidthDxa, type: WidthType.DXA },
           layout: TableLayoutType.FIXED,
           rows: [headerRow, ...dataRows],
         }),
@@ -473,15 +815,26 @@ export async function exportAttendanceListDocx(
   });
 
   const doc = new Document({ sections });
-  const blob = await Packer.toBlob(doc);
-  saveAs(blob, `Danh_sach_du_thi_${sanitizeFileName(exam.name)}.docx`);
+  return Packer.toBlob(doc);
 }
 
-export async function exportAttendanceListExcel(
+export async function exportAttendanceListDocx(
   exam: Exam,
   groups: AttendanceExportRoomGroup[],
   options: ExportOptions
 ): Promise<void> {
+  const blob = await buildAttendanceListDocxBlob(exam, groups, options);
+  saveAs(blob, `Danh_sach_du_thi_${sanitizeFileName(exam.name)}.docx`);
+}
+
+export async function buildAttendanceListExcelBlob(
+  exam: Exam,
+  groups: AttendanceExportRoomGroup[],
+  options: ExportOptions
+): Promise<Blob> {
+  if (groups.length === 0) {
+    throw new Error('Không có danh sách thí sinh dự thi để xuất tệp Excel.');
+  }
   const wb = new ExcelJS.Workbook();
   const usedSheetNames = new Set<string>();
   const fontSize = options.fontSize;
@@ -495,8 +848,9 @@ export async function exportAttendanceListExcel(
         orientation: options.orientation,
         fitToPage: true,
         fitToWidth: 1,
-        fitToHeight: 0,
-        margins: { left: 0.45, right: 0.45, top: 0.55, bottom: 0.55, header: 0.25, footer: 0.25 },
+        fitToHeight: 1,
+        horizontalCentered: true,
+        margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
       },
     });
 
@@ -527,17 +881,17 @@ export async function exportAttendanceListExcel(
     ws.mergeCells('D2:F2');
     ws.getCell('D2').value = `KỲ THI ${exam.name}`;
     ws.getCell('D2').font = { name: 'Times New Roman', size: fontSize, bold: true };
-    ws.getCell('D2').alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getCell('D2').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
 
     ws.mergeCells('A3:C3');
     ws.getCell('A3').value = `ĐỊA ĐIỂM THI: ${group.siteName || '.........'}`;
     ws.getCell('A3').font = { name: 'Times New Roman', size: fontSize, bold: true };
-    ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
 
     ws.mergeCells('D4:F4');
     ws.getCell('D4').value = `Môn thi: ${group.subjectName}          Phòng thi số: ${group.roomLabel}`;
     ws.getCell('D4').font = { name: 'Times New Roman', size: fontSize, bold: true };
-    ws.getCell('D4').alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getCell('D4').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
 
     const headerRow = ws.getRow(6);
     headerRow.values = [
@@ -606,10 +960,178 @@ export async function exportAttendanceListExcel(
   });
 
   const buffer = await wb.xlsx.writeBuffer();
-  saveAs(
-    new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-    `Danh_sach_du_thi_${sanitizeFileName(exam.name)}.xlsx`
-  );
+  return new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+export async function exportAttendanceListExcel(
+  exam: Exam,
+  groups: AttendanceExportRoomGroup[],
+  options: ExportOptions
+): Promise<void> {
+  const blob = await buildAttendanceListExcelBlob(exam, groups, options);
+  saveAs(blob, `Danh_sach_du_thi_${sanitizeFileName(exam.name)}.xlsx`);
+}
+
+export async function buildAttendanceListPdfBlob(
+  exam: Exam,
+  groups: AttendanceExportRoomGroup[],
+  options: ExportOptions
+): Promise<Blob> {
+  if (groups.length === 0) {
+    throw new Error('Không có danh sách thí sinh dự thi để xuất tệp PDF.');
+  }
+  const [doc, scratch] = await Promise.all([
+    createVietnamesePdf(options.orientation),
+    createVietnamesePdf(options.orientation),
+  ]);
+  const fontSize = options.fontSize;
+
+  groups.forEach((group, gIdx) => {
+    const sorted = sortStudentsBySbd(group.students);
+
+    const renderGroup = (targetDoc: jsPDF, scale: number): number => {
+      const pageW = targetDoc.internal.pageSize.getWidth();
+      const marginX = scale >= 0.85 ? 14 : scale >= 0.68 ? 11 : scale >= 0.5 ? 9 : 8;
+      const topY = scale >= 0.85 ? 15 : scale >= 0.68 ? 11 : scale >= 0.5 ? 8 : 5.5;
+      const marginBottom = scale >= 0.85 ? 12 : scale >= 0.68 ? 9 : scale >= 0.5 ? 7 : 5;
+      const contentW = pageW - marginX * 2;
+
+      const hdrFactor = Math.min(1, 0.28 + 0.72 * scale);
+      const hdrFontPt = Math.max(6.5, (fontSize - 1) * hdrFactor);
+      const titleFontPt = Math.max(7, fontSize * hdrFactor);
+      const hdrLineH = Math.max(2.9, 5.4 * hdrFactor);
+
+      const tableFontPt = Math.max(4.4, (fontSize - 1) * scale);
+      const padV = Math.max(0.22, 1.9 * scale);
+      const padH = Math.max(0.6, 1.5 * scale);
+
+      const leftMaxW = contentW * 0.42;
+      const rightMaxW = contentW * 0.54;
+      const leftCenterX = marginX + leftMaxW / 2;
+      const rightCenterX = marginX + contentW - rightMaxW / 2;
+
+      targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
+      targetDoc.setFontSize(hdrFontPt);
+      const leftEndY = drawWrappedCenterLines(
+        targetDoc,
+        [
+          'ỦY BAN NHÂN XÃ BA VÌ',
+          'TRƯỜNG TH&THCS BA VÌ',
+          `ĐỊA ĐIỂM THI: ${group.siteName || '.........'}`,
+        ],
+        leftCenterX,
+        topY,
+        leftMaxW,
+        hdrLineH
+      );
+
+      targetDoc.setFontSize(titleFontPt);
+      let rightY = drawWrappedCenterLines(
+        targetDoc,
+        ['DANH SÁCH HỌC SINH DỰ THI'],
+        rightCenterX,
+        topY,
+        rightMaxW,
+        hdrLineH
+      );
+      targetDoc.setFontSize(hdrFontPt);
+      rightY = drawWrappedCenterLines(
+        targetDoc,
+        [`KỲ THI ${exam.name}`],
+        rightCenterX,
+        rightY,
+        rightMaxW,
+        hdrLineH * 0.95
+      );
+      rightY += Math.max(1, 2.2 * scale);
+      rightY = drawWrappedCenterLines(
+        targetDoc,
+        [`Môn thi: ${group.subjectName}     Phòng thi số: ${group.roomLabel}`],
+        rightCenterX,
+        rightY,
+        rightMaxW,
+        hdrLineH * 0.95
+      );
+
+      const startTableY = Math.max(leftEndY, rightY) + Math.max(1.5, 2.8 * scale);
+
+      autoTable(targetDoc, {
+        startY: startTableY,
+        margin: { left: marginX, right: marginX, top: topY, bottom: marginBottom },
+        head: [
+          [
+            'TT',
+            'Số báo danh',
+            'Họ và tên thí sinh',
+            'Ngày tháng năm sinh',
+            'Lớp',
+            'Ghi chú',
+          ],
+        ],
+        body: sorted.map((s, idx) => [
+          String(idx + 1),
+          s.sbd || '',
+          s.fullName,
+          s.dob,
+          s.className ? `Lớp ${s.className}` : s.school || '',
+          s.note || '',
+        ]),
+        theme: 'grid',
+        styles: {
+          font: PDF_FONT_FAMILY,
+          fontSize: tableFontPt,
+          textColor: [0, 0, 0],
+          lineColor: [0, 0, 0],
+          lineWidth: 0.2,
+          cellPadding: { top: padV, bottom: padV, left: padH, right: padH },
+          valign: 'middle',
+        },
+        headStyles: {
+          fillColor: [255, 255, 255],
+          textColor: [0, 0, 0],
+          fontStyle: 'bold',
+          halign: 'center',
+        },
+        columnStyles: {
+          0: { cellWidth: contentW * 0.06, halign: 'center' },
+          1: { cellWidth: contentW * 0.12, halign: 'center' },
+          2: { cellWidth: contentW * 0.3, halign: 'left' },
+          3: { cellWidth: contentW * 0.16, halign: 'center' },
+          4: { cellWidth: contentW * 0.22, halign: 'center' },
+          5: { cellWidth: contentW * 0.14, halign: 'left' },
+        },
+        rowPageBreak: 'avoid',
+      });
+
+      const finalY = (targetDoc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable
+        .finalY;
+      const fy = finalY + Math.max(3.5, 7 * scale);
+
+      targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
+      targetDoc.setFontSize(hdrFontPt);
+      targetDoc.text(`Bảng này có ${sorted.length} thí sinh đủ ĐK dự thi`, marginX + 4, fy);
+
+      const signCenterX = marginX + contentW * 0.78;
+      targetDoc.setFont(PDF_FONT_FAMILY, 'italic');
+      targetDoc.text('Ba Vì, ngày ...... tháng ...... năm ......', signCenterX, fy, {
+        align: 'center',
+      });
+
+      const signTitleY = fy + Math.max(4, 5.5 * hdrFactor);
+      targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
+      targetDoc.text('TRƯỞNG BAN COI THI', signCenterX, signTitleY, { align: 'center' });
+
+      return signTitleY + 2;
+    };
+
+    const bestScale = findBestSinglePagePdfScale(scratch, renderGroup);
+    if (gIdx > 0) doc.addPage();
+    renderGroup(doc, bestScale);
+  });
+
+  return doc.output('blob');
 }
 
 export async function exportAttendanceListPdf(
@@ -617,117 +1139,12 @@ export async function exportAttendanceListPdf(
   groups: AttendanceExportRoomGroup[],
   options: ExportOptions
 ): Promise<void> {
-  const doc = await createVietnamesePdf(options.orientation);
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const marginX = 14;
-  const contentW = pageWidth - marginX * 2;
-  const fontSize = options.fontSize;
-
-  groups.forEach((group, gIdx) => {
-    if (gIdx > 0) doc.addPage();
-    const sorted = sortStudentsBySbd(group.students);
-
-    const leftCenterX = marginX + contentW * 0.22;
-    const rightCenterX = marginX + contentW * 0.72;
-
-    let y = 16;
-    doc.setFont('LiberationSerif', 'bold');
-    doc.setFontSize(fontSize - 1);
-    doc.text('ỦY BAN NHÂN XÃ BA VÌ', leftCenterX, y, { align: 'center' });
-    doc.setFontSize(fontSize);
-    doc.text('DANH SÁCH HỌC SINH DỰ THI', rightCenterX, y, { align: 'center' });
-
-    y += 5.5;
-    doc.setFontSize(fontSize - 1);
-    doc.text('TRƯỜNG TH&THCS BA VÌ', leftCenterX, y, { align: 'center' });
-    doc.text(`KỲ THI ${exam.name}`, rightCenterX, y, { align: 'center' });
-
-    y += 5.5;
-    doc.text(`ĐỊA ĐIỂM THI: ${group.siteName || '.........'}`, leftCenterX, y, { align: 'center' });
-
-    y += 5;
-    doc.text(
-      `Môn thi: ${group.subjectName}          Phòng thi số: ${group.roomLabel}`,
-      rightCenterX,
-      y,
-      { align: 'center' }
-    );
-
-    y += 6;
-
-    autoTable(doc, {
-      startY: y,
-      margin: { left: marginX, right: marginX, top: 14, bottom: 16 },
-      head: [
-        [
-          'TT',
-          'Số báo danh',
-          'Họ và tên thí sinh',
-          'Ngày tháng năm sinh',
-          'Lớp',
-          'Ghi chú',
-        ],
-      ],
-      body: sorted.map((s, idx) => [
-        String(idx + 1),
-        s.sbd || '',
-        s.fullName,
-        s.dob,
-        s.className ? `Lớp ${s.className}` : s.school || '',
-        s.note || '',
-      ]),
-      theme: 'grid',
-      styles: {
-        font: 'LiberationSerif',
-        fontSize: fontSize - 1,
-        textColor: [0, 0, 0],
-        lineColor: [0, 0, 0],
-        lineWidth: 0.2,
-        cellPadding: { top: 2, bottom: 2, left: 1.5, right: 1.5 },
-        valign: 'middle',
-      },
-      headStyles: {
-        fillColor: [255, 255, 255],
-        textColor: [0, 0, 0],
-        fontStyle: 'bold',
-        halign: 'center',
-      },
-      columnStyles: {
-        0: { cellWidth: contentW * 0.06, halign: 'center' },
-        1: { cellWidth: contentW * 0.12, halign: 'center' },
-        2: { cellWidth: contentW * 0.30, halign: 'left' },
-        3: { cellWidth: contentW * 0.16, halign: 'center' },
-        4: { cellWidth: contentW * 0.22, halign: 'center' },
-        5: { cellWidth: contentW * 0.14, halign: 'left' },
-      },
-      rowPageBreak: 'avoid',
-    });
-
-    const finalY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
-    const pageH = doc.internal.pageSize.getHeight();
-    let fy = finalY + 8;
-    if (fy + 25 > pageH) {
-      doc.addPage();
-      fy = 20;
-    }
-
-    doc.setFont('LiberationSerif', 'normal');
-    doc.setFontSize(fontSize - 1);
-    doc.text(`Bảng này có ${sorted.length} thí sinh đủ ĐK dự thi`, marginX + 6, fy);
-
-    const signCenterX = marginX + contentW * 0.78;
-    doc.setFont('LiberationSerif', 'italic');
-    doc.text('Ba Vì, ngày ...... tháng ...... năm ......', signCenterX, fy, { align: 'center' });
-
-    doc.setFont('LiberationSerif', 'bold');
-    doc.text('TRƯỞNG BAN COI THI', signCenterX, fy + 6, { align: 'center' });
-  });
-
-  saveAs(doc.output('blob'), `Danh_sach_du_thi_${sanitizeFileName(exam.name)}.pdf`);
+  const blob = await buildAttendanceListPdfBlob(exam, groups, options);
+  saveAs(blob, `Danh_sach_du_thi_${sanitizeFileName(exam.name)}.pdf`);
 }
 
 // ============================================================================
-// 2. PHIẾU THU BÀI (Theo biểu mẫu chuẩn - Chỉ điền SBD, Họ tên, Năm sinh)
+// 2. PHIẾU THU BÀI (Tự căn 1 trang A4 - Chỉ điền SBD, Họ tên, Năm sinh)
 // ============================================================================
 
 export interface SubmissionExportGroup {
@@ -741,42 +1158,116 @@ export interface SubmissionExportGroup {
   sheet: SubmissionSheet;
 }
 
-export async function exportSubmissionSheetsDocx(
+export async function buildSubmissionSheetsDocxBlob(
   exam: Exam,
   groups: SubmissionExportGroup[],
   options: ExportOptions
-): Promise<void> {
-  const sizePt = options.fontSize;
-  const contentWidth = getDocxContentWidthDxa(options.orientation);
-  // STT | Số báo danh | Họ và tên học sinh | Năm sinh | Số tờ/ Mã đề | Ký nộp bài | Ghi chú
-  const weights = [0.06, 0.12, 0.34, 0.10, 0.11, 0.15, 0.12];
-  const colWidths = weights.map((w) => Math.floor(contentWidth * w));
-  colWidths[2] += contentWidth - colWidths.reduce((a, b) => a + b, 0);
-
-  const leftHdrW = Math.floor(contentWidth * 0.42);
-  const rightHdrW = contentWidth - leftHdrW;
-
-  const metaLeftW = Math.floor(contentWidth * 0.62);
-  const metaRightW = contentWidth - metaLeftW;
-  const metaClassW = Math.floor(contentWidth * 0.34);
-  const metaSchoolW = contentWidth - metaClassW;
+): Promise<Blob> {
+  if (groups.length === 0) {
+    throw new Error('Không có phiếu thu bài để xuất tệp Word.');
+  }
+  const basePt = options.fontSize;
+  const weights = [0.06, 0.12, 0.34, 0.1, 0.11, 0.15, 0.12];
 
   const sections = groups.map((group) => {
     const sorted = sortStudentsBySbd(group.students);
     const classLabel = formatClassLabel(sorted);
     const schoolLabel = formatSchoolLabel(sorted);
 
+    const dataRowTexts = sorted.map((s, idx) => [
+      String(idx + 1),
+      s.sbd || '',
+      s.fullName,
+      extractBirthYear(s.dob),
+      '',
+      '',
+      '',
+    ]);
+
+    const fit = computeDocxFitLayout({
+      orientation: options.orientation,
+      baseFontPt: basePt,
+      colWeights: weights,
+      headerRowTexts: [
+        [
+          'STT',
+          'Số báo danh',
+          'Họ và tên học sinh',
+          'Năm sinh',
+          'Số tờ/ Mã đề',
+          'Ký nộp bài',
+          'Ghi chú',
+        ],
+      ],
+      dataRowTexts,
+      extraFixedBlocksAtScale1Dxa: 4550,
+      sigGapAtScale1Dxa: 420,
+    });
+
+    const colWidths = weights.map((w) => Math.floor(fit.contentWidthDxa * w));
+    colWidths[2] += fit.contentWidthDxa - colWidths.reduce((a, b) => a + b, 0);
+
+    const leftHdrW = Math.floor(fit.contentWidthDxa * 0.42);
+    const rightHdrW = fit.contentWidthDxa - leftHdrW;
+
+    const metaLeftW = Math.floor(fit.contentWidthDxa * 0.62);
+    const metaRightW = fit.contentWidthDxa - metaLeftW;
+    const metaClassW = Math.floor(fit.contentWidthDxa * 0.34);
+    const metaSchoolW = fit.contentWidthDxa - metaClassW;
+
     const headerRow = new TableRow({
       tableHeader: true,
       cantSplit: true,
       children: [
-        makeDocxCell('STT', colWidths[0], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Số báo danh', colWidths[1], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Họ và tên học sinh', colWidths[2], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Năm sinh', colWidths[3], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Số tờ/ Mã đề', colWidths[4], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Ký nộp bài', colWidths[5], sizePt, { bold: true, align: AlignmentType.CENTER }),
-        makeDocxCell('Ghi chú', colWidths[6], sizePt, { bold: true, align: AlignmentType.CENTER }),
+        makeDocxCell('STT', colWidths[0], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Số báo danh', colWidths[1], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Họ và tên học sinh', colWidths[2], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Năm sinh', colWidths[3], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Số tờ/ Mã đề', colWidths[4], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Ký nộp bài', colWidths[5], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Ghi chú', colWidths[6], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
       ],
     });
 
@@ -784,19 +1275,57 @@ export async function exportSubmissionSheetsDocx(
       new TableRow({
         cantSplit: true,
         children: [
-          makeDocxCell(String(idx + 1), colWidths[0], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell(s.sbd || '', colWidths[1], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell(s.fullName, colWidths[2], sizePt, { align: AlignmentType.LEFT }),
-          makeDocxCell(extractBirthYear(s.dob), colWidths[3], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell('', colWidths[4], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell('', colWidths[5], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell('', colWidths[6], sizePt, { align: AlignmentType.CENTER }),
+          makeDocxCell(String(idx + 1), colWidths[0], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell(s.sbd || '', colWidths[1], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell(s.fullName, colWidths[2], fit.bodyPt, {
+            align: AlignmentType.LEFT,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell(extractBirthYear(s.dob), colWidths[3], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell('', colWidths[4], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell('', colWidths[5], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell('', colWidths[6], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
         ],
       })
     );
 
+    const topHdrPt = Math.max(7.5, fit.hdrPt - 1);
+    const metaPadV = Math.max(15, Math.round(40 * fit.scale));
+
     const topHeaderTable = new Table({
-      width: { size: contentWidth, type: WidthType.DXA },
+      width: { size: fit.contentWidthDxa, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
       borders: NO_BORDERS,
       rows: [
@@ -809,18 +1338,18 @@ export async function exportSubmissionSheetsDocx(
               children: [
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
-                  spacing: { before: 0, after: 20 },
-                  children: [makeRun('UBND XÃ BA VÌ', sizePt - 1)],
+                  spacing: { before: 0, after: 15 },
+                  children: [makeRun('UBND XÃ BA VÌ', topHdrPt)],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
-                  spacing: { before: 0, after: 20 },
-                  children: [makeRun('TRƯỜNG TH&THCS BA VÌ', sizePt - 1, { bold: true })],
+                  spacing: { before: 0, after: 15 },
+                  children: [makeRun('TRƯỜNG TH&THCS BA VÌ', topHdrPt, { bold: true })],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 0, after: 0 },
-                  children: [makeRun(`KỲ THI: ${exam.name}`, sizePt - 1)],
+                  children: [makeRun(`KỲ THI: ${exam.name}`, topHdrPt)],
                 }),
               ],
             }),
@@ -830,15 +1359,15 @@ export async function exportSubmissionSheetsDocx(
               children: [
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
-                  spacing: { before: 0, after: 20 },
+                  spacing: { before: 0, after: 15 },
                   children: [
-                    makeRun('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', sizePt - 1, { bold: true }),
+                    makeRun('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', topHdrPt, { bold: true }),
                   ],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 0, after: 0 },
-                  children: [makeRun('Độc lập – Tự do – Hạnh Phúc', sizePt - 1, { bold: true })],
+                  children: [makeRun('Độc lập – Tự do – Hạnh Phúc', topHdrPt, { bold: true })],
                 }),
               ],
             }),
@@ -848,82 +1377,120 @@ export async function exportSubmissionSheetsDocx(
     });
 
     const metaTable = new Table({
-      width: { size: contentWidth, type: WidthType.DXA },
+      width: { size: fit.contentWidthDxa, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
       borders: NO_BORDERS,
       rows: [
         new TableRow({
           children: [
-            makeDocxCell(`Điểm thi: ${group.siteName}`, metaLeftW, sizePt, { noBorder: true }),
-            makeDocxCell(`Phòng thi: ${group.room.name}`, metaRightW, sizePt, { noBorder: true }),
-          ],
-        }),
-        new TableRow({
-          children: [
-            makeDocxCell(`Lớp: ${classLabel}`, metaClassW, sizePt, { noBorder: true }),
-            makeDocxCell(`Trường: ${schoolLabel}`, metaSchoolW, sizePt, { noBorder: true }),
-          ],
-        }),
-        new TableRow({
-          children: [
-            makeDocxCell(`Môn thi: ${group.subjectName}`, metaLeftW, sizePt, { noBorder: true }),
-            makeDocxCell(`Ngày thi: ${formatDateVN(group.examDate)}`, metaRightW, sizePt, {
+            makeDocxCell(`Điểm thi: ${group.siteName}`, metaLeftW, fit.hdrPt, {
               noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
+            }),
+            makeDocxCell(`Phòng thi: ${group.room.name}`, metaRightW, fit.hdrPt, {
+              noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
+            }),
+          ],
+        }),
+        new TableRow({
+          children: [
+            makeDocxCell(`Lớp: ${classLabel}`, metaClassW, fit.hdrPt, {
+              noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
+            }),
+            makeDocxCell(`Trường: ${schoolLabel}`, metaSchoolW, fit.hdrPt, {
+              noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
+            }),
+          ],
+        }),
+        new TableRow({
+          children: [
+            makeDocxCell(`Môn thi: ${group.subjectName}`, metaLeftW, fit.hdrPt, {
+              noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
+            }),
+            makeDocxCell(`Ngày thi: ${formatDateVN(group.examDate)}`, metaRightW, fit.hdrPt, {
+              noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
             }),
           ],
         }),
       ],
     });
 
+    const summaryBefore = Math.max(40, Math.round(100 * fit.scale));
+    const summaryAfter = Math.max(15, Math.round(35 * fit.scale));
+
     return {
-      properties: buildDocxSectionProperties(options.orientation),
+      properties: buildDocxSectionProperties(fit, options.orientation),
       children: [
         topHeaderTable,
         new Paragraph({
           alignment: AlignmentType.CENTER,
-          spacing: { before: 160, after: 100 },
-          children: [makeRun('PHIẾU THU BÀI', sizePt + 1, { bold: true })],
+          spacing: {
+            before: Math.max(50, Math.round(130 * fit.scale)),
+            after: Math.max(30, Math.round(80 * fit.scale)),
+          },
+          children: [makeRun('PHIẾU THU BÀI', fit.hdrPt + 1, { bold: true })],
         }),
         metaTable,
-        new Paragraph({ spacing: { before: 60, after: 60 }, children: [] }),
+        new Paragraph({
+          spacing: {
+            before: Math.max(20, Math.round(45 * fit.scale)),
+            after: Math.max(20, Math.round(45 * fit.scale)),
+          },
+          children: [],
+        }),
         new Table({
-          width: { size: contentWidth, type: WidthType.DXA },
+          width: { size: fit.contentWidthDxa, type: WidthType.DXA },
           layout: TableLayoutType.FIXED,
           rows: [headerRow, ...dataRows],
         }),
         new Paragraph({
-          spacing: { before: 120, after: 40 },
+          keepNext: true,
+          spacing: { before: summaryBefore, after: summaryAfter },
           children: [
             makeRun(
               'Tổng số học sinh trong danh sách: ..........     Có mặt: ..........     Vắng mặt: ..........',
-              sizePt
+              fit.hdrPt
             ),
           ],
         }),
         new Paragraph({
-          spacing: { before: 20, after: 40 },
+          keepNext: true,
+          spacing: { before: 15, after: summaryAfter },
           children: [
             makeRun(
               'Tổng số bài thu: .......... bài     Tổng số tờ giấy làm bài: .......... tờ',
-              sizePt
+              fit.hdrPt
             ),
           ],
         }),
         new Paragraph({
-          spacing: { before: 20, after: 40 },
+          keepNext: true,
+          spacing: { before: 15, after: summaryAfter },
           children: [
             makeRun(
               'Tình trạng bài thu / các trường hợp đặc biệt: .................................................................................',
-              sizePt
+              fit.hdrPt
             ),
           ],
         }),
         new Paragraph({
-          spacing: { before: 0, after: 140 },
+          keepNext: true,
+          spacing: { before: 0, after: Math.max(30, Math.round(90 * fit.scale)) },
           children: [
             makeRun(
               '.........................................................................................................................................................',
-              sizePt
+              fit.hdrPt
             ),
           ],
         }),
@@ -932,23 +1499,35 @@ export async function exportSubmissionSheetsDocx(
             { title: 'CÁN BỘ COI THI 1', subtitle: '(Ký, ghi rõ họ tên)', name: '' },
             { title: 'CÁN BỘ COI THI 2', subtitle: '(Ký, ghi rõ họ tên)', name: '' },
           ],
-          contentWidth,
-          sizePt
+          fit.contentWidthDxa,
+          fit.hdrPt,
+          fit.sigGapDxa
         ),
       ],
     };
   });
 
   const doc = new Document({ sections });
-  const blob = await Packer.toBlob(doc);
-  saveAs(blob, `Phieu_thu_bai_${sanitizeFileName(exam.name)}.docx`);
+  return Packer.toBlob(doc);
 }
 
-export async function exportSubmissionSheetsExcel(
+export async function exportSubmissionSheetsDocx(
   exam: Exam,
   groups: SubmissionExportGroup[],
   options: ExportOptions
 ): Promise<void> {
+  const blob = await buildSubmissionSheetsDocxBlob(exam, groups, options);
+  saveAs(blob, `Phieu_thu_bai_${sanitizeFileName(exam.name)}.docx`);
+}
+
+export async function buildSubmissionSheetsExcelBlob(
+  exam: Exam,
+  groups: SubmissionExportGroup[],
+  options: ExportOptions
+): Promise<Blob> {
+  if (groups.length === 0) {
+    throw new Error('Không có phiếu thu bài để xuất tệp Excel.');
+  }
   const wb = new ExcelJS.Workbook();
   const usedNames = new Set<string>();
   const fontSize = options.fontSize;
@@ -962,8 +1541,9 @@ export async function exportSubmissionSheetsExcel(
         orientation: options.orientation,
         fitToPage: true,
         fitToWidth: 1,
-        fitToHeight: 0,
-        margins: { left: 0.45, right: 0.45, top: 0.55, bottom: 0.55, header: 0.25, footer: 0.25 },
+        fitToHeight: 1,
+        horizontalCentered: true,
+        margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
       },
     });
 
@@ -1004,7 +1584,7 @@ export async function exportSubmissionSheetsExcel(
     ws.mergeCells('A3:C3');
     ws.getCell('A3').value = `KỲ THI: ${exam.name}`;
     ws.getCell('A3').font = { name: 'Times New Roman', size: fontSize - 1 };
-    ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
 
     ws.mergeCells('A5:G5');
     ws.getCell('A5').value = 'PHIẾU THU BÀI';
@@ -1129,10 +1709,248 @@ export async function exportSubmissionSheetsExcel(
   });
 
   const buffer = await wb.xlsx.writeBuffer();
-  saveAs(
-    new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-    `Phieu_thu_bai_${sanitizeFileName(exam.name)}.xlsx`
-  );
+  return new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+export async function exportSubmissionSheetsExcel(
+  exam: Exam,
+  groups: SubmissionExportGroup[],
+  options: ExportOptions
+): Promise<void> {
+  const blob = await buildSubmissionSheetsExcelBlob(exam, groups, options);
+  saveAs(blob, `Phieu_thu_bai_${sanitizeFileName(exam.name)}.xlsx`);
+}
+
+export async function buildSubmissionSheetsPdfBlob(
+  exam: Exam,
+  groups: SubmissionExportGroup[],
+  options: ExportOptions
+): Promise<Blob> {
+  if (groups.length === 0) {
+    throw new Error('Không có phiếu thu bài để xuất tệp PDF.');
+  }
+  const [doc, scratch] = await Promise.all([
+    createVietnamesePdf(options.orientation),
+    createVietnamesePdf(options.orientation),
+  ]);
+  const fontSize = options.fontSize;
+
+  groups.forEach((group, gIdx) => {
+    const sorted = sortStudentsBySbd(group.students);
+    const classLabel = formatClassLabel(sorted);
+    const schoolLabel = formatSchoolLabel(sorted);
+
+    const renderGroup = (targetDoc: jsPDF, scale: number): number => {
+      const pageW = targetDoc.internal.pageSize.getWidth();
+      const marginX =
+        options.orientation === 'portrait'
+          ? scale >= 0.85
+            ? 14
+            : scale >= 0.68
+              ? 11
+              : 8
+          : scale >= 0.85
+            ? 14
+            : 9;
+      const topY = scale >= 0.85 ? 14 : scale >= 0.68 ? 10 : scale >= 0.5 ? 8 : 5.5;
+      const marginBottom = scale >= 0.85 ? 12 : scale >= 0.68 ? 9 : scale >= 0.5 ? 7 : 5;
+      const contentW = pageW - marginX * 2;
+
+      const hdrFactor = Math.min(1, 0.28 + 0.72 * scale);
+      const topHdrPt = Math.max(6.2, (fontSize - 2) * hdrFactor);
+      const titlePt = Math.max(7.2, (fontSize + 1) * hdrFactor);
+      const metaPt = Math.max(6.2, (fontSize - 1) * hdrFactor);
+      const hdrLineH = Math.max(2.9, 4.8 * hdrFactor);
+
+      const tableFontPt = Math.max(4.4, (fontSize - 2) * scale);
+      const padV = Math.max(0.22, 1.6 * scale);
+      const padH = Math.max(0.6, 1.3 * scale);
+
+      const leftMaxW = contentW * 0.42;
+      const rightMaxW = contentW * 0.54;
+      const leftCenterX = marginX + leftMaxW / 2;
+      const rightCenterX = marginX + contentW - rightMaxW / 2;
+
+      targetDoc.setFontSize(topHdrPt);
+      targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
+      targetDoc.text('UBND XÃ BA VÌ', leftCenterX, topY, { align: 'center' });
+      targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
+      targetDoc.text('TRƯỜNG TH&THCS BA VÌ', leftCenterX, topY + hdrLineH, { align: 'center' });
+      targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
+      const leftEndY = drawWrappedCenterLines(
+        targetDoc,
+        [`KỲ THI: ${exam.name}`],
+        leftCenterX,
+        topY + hdrLineH * 2,
+        leftMaxW,
+        hdrLineH * 0.95
+      );
+
+      targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
+      const rightEndY = drawWrappedCenterLines(
+        targetDoc,
+        ['CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', 'Độc lập – Tự do – Hạnh Phúc'],
+        rightCenterX,
+        topY,
+        rightMaxW,
+        hdrLineH
+      );
+
+      let y = Math.max(leftEndY, rightEndY) + Math.max(1.5, 2.8 * hdrFactor);
+      targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
+      targetDoc.setFontSize(titlePt);
+      targetDoc.text('PHIẾU THU BÀI', pageW / 2, y, { align: 'center' });
+
+      y += Math.max(4, 6 * hdrFactor);
+      targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
+      targetDoc.setFontSize(metaPt);
+      y = drawTwoColMetaRow(
+        targetDoc,
+        `Điểm thi: ${group.siteName}`,
+        `Phòng thi: ${group.room.name}`,
+        marginX,
+        contentW * 0.62,
+        marginX + contentW * 0.65,
+        contentW * 0.35,
+        y,
+        hdrLineH
+      );
+      y = drawTwoColMetaRow(
+        targetDoc,
+        `Lớp: ${classLabel}`,
+        `Trường: ${schoolLabel}`,
+        marginX,
+        contentW * 0.32,
+        marginX + contentW * 0.34,
+        contentW * 0.66,
+        y,
+        hdrLineH
+      );
+      y = drawTwoColMetaRow(
+        targetDoc,
+        `Môn thi: ${group.subjectName}`,
+        `Ngày thi: ${formatDateVN(group.examDate)}`,
+        marginX,
+        contentW * 0.62,
+        marginX + contentW * 0.65,
+        contentW * 0.35,
+        y,
+        hdrLineH
+      );
+
+      y += Math.max(0.8, 1.5 * scale);
+
+      autoTable(targetDoc, {
+        startY: y,
+        margin: { left: marginX, right: marginX, top: topY, bottom: marginBottom },
+        head: [
+          [
+            'STT',
+            'Số báo danh',
+            'Họ và tên học sinh',
+            'Năm sinh',
+            'Số tờ/ Mã đề',
+            'Ký nộp bài',
+            'Ghi chú',
+          ],
+        ],
+        body: sorted.map((s, idx) => [
+          String(idx + 1),
+          s.sbd || '',
+          s.fullName,
+          extractBirthYear(s.dob),
+          '',
+          '',
+          '',
+        ]),
+        theme: 'grid',
+        styles: {
+          font: PDF_FONT_FAMILY,
+          fontSize: tableFontPt,
+          textColor: [0, 0, 0],
+          lineColor: [0, 0, 0],
+          lineWidth: 0.2,
+          cellPadding: { top: padV, bottom: padV, left: padH, right: padH },
+          valign: 'middle',
+        },
+        headStyles: {
+          fillColor: [255, 255, 255],
+          textColor: [0, 0, 0],
+          fontStyle: 'bold',
+          halign: 'center',
+        },
+        columnStyles: {
+          0: { cellWidth: contentW * 0.06, halign: 'center' },
+          1: { cellWidth: contentW * 0.12, halign: 'center' },
+          2: { cellWidth: contentW * 0.34, halign: 'left' },
+          3: { cellWidth: contentW * 0.1, halign: 'center' },
+          4: { cellWidth: contentW * 0.11, halign: 'center' },
+          5: { cellWidth: contentW * 0.15, halign: 'center' },
+          6: { cellWidth: contentW * 0.12, halign: 'center' },
+        },
+        rowPageBreak: 'avoid',
+      });
+
+      const finalY = (targetDoc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable
+        .finalY;
+      let sy = finalY + Math.max(3, 5.5 * hdrFactor);
+
+      targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
+      targetDoc.setFontSize(metaPt);
+      targetDoc.text(
+        'Tổng số học sinh trong danh sách: ..........     Có mặt: ..........     Vắng mặt: ..........',
+        marginX,
+        sy
+      );
+
+      sy += hdrLineH;
+      targetDoc.text(
+        'Tổng số bài thu: .......... bài     Tổng số tờ giấy làm bài: .......... tờ',
+        marginX,
+        sy
+      );
+
+      sy += hdrLineH;
+      targetDoc.text(
+        'Tình trạng bài thu / các trường hợp đặc biệt: ...............................................................................',
+        marginX,
+        sy
+      );
+
+      sy += hdrLineH;
+      targetDoc.text(
+        '.....................................................................................................................................................',
+        marginX,
+        sy
+      );
+
+      sy += Math.max(4, 7.5 * hdrFactor);
+
+      const c1 = marginX + contentW * 0.25;
+      const c2 = marginX + contentW * 0.75;
+
+      targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
+      targetDoc.setFontSize(metaPt);
+      targetDoc.text('CÁN BỘ COI THI 1', c1, sy, { align: 'center' });
+      targetDoc.text('CÁN BỘ COI THI 2', c2, sy, { align: 'center' });
+
+      const sigSubY = sy + Math.max(3.5, 4.8 * hdrFactor);
+      targetDoc.setFont(PDF_FONT_FAMILY, 'italic');
+      targetDoc.setFontSize(topHdrPt);
+      targetDoc.text('(Ký, ghi rõ họ tên)', c1, sigSubY, { align: 'center' });
+      targetDoc.text('(Ký, ghi rõ họ tên)', c2, sigSubY, { align: 'center' });
+
+      return sigSubY + 2;
+    };
+
+    const bestScale = findBestSinglePagePdfScale(scratch, renderGroup);
+    if (gIdx > 0) doc.addPage();
+    renderGroup(doc, bestScale);
+  });
+
+  return doc.output('blob');
 }
 
 export async function exportSubmissionSheetsPdf(
@@ -1140,170 +1958,12 @@ export async function exportSubmissionSheetsPdf(
   groups: SubmissionExportGroup[],
   options: ExportOptions
 ): Promise<void> {
-  const doc = await createVietnamesePdf(options.orientation);
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const marginX = options.orientation === 'portrait' ? 14 : 15;
-  const contentW = pageWidth - marginX * 2;
-  const fontSize = options.fontSize;
-
-  groups.forEach((group, gIdx) => {
-    if (gIdx > 0) doc.addPage();
-    const sorted = sortStudentsBySbd(group.students);
-    const classLabel = formatClassLabel(sorted);
-    const schoolLabel = formatSchoolLabel(sorted);
-
-    const leftCenterX = marginX + contentW * 0.21;
-    const rightCenterX = marginX + contentW * 0.72;
-
-    let y = 15;
-    doc.setFont('LiberationSerif', 'normal');
-    doc.setFontSize(fontSize - 2);
-    doc.text('UBND XÃ BA VÌ', leftCenterX, y, { align: 'center' });
-    doc.setFont('LiberationSerif', 'bold');
-    doc.text('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', rightCenterX, y, { align: 'center' });
-
-    y += 5;
-    doc.text('TRƯỜNG TH&THCS BA VÌ', leftCenterX, y, { align: 'center' });
-    doc.text('Độc lập – Tự do – Hạnh Phúc', rightCenterX, y, { align: 'center' });
-
-    y += 5;
-    doc.setFont('LiberationSerif', 'normal');
-    doc.text(`KỲ THI: ${exam.name}`, leftCenterX, y, { align: 'center' });
-
-    y += 8;
-    doc.setFont('LiberationSerif', 'bold');
-    doc.setFontSize(fontSize + 1);
-    doc.text('PHIẾU THU BÀI', pageWidth / 2, y, { align: 'center' });
-
-    y += 7;
-    doc.setFont('LiberationSerif', 'normal');
-    doc.setFontSize(fontSize - 1);
-    doc.text(`Điểm thi: ${group.siteName}`, marginX, y);
-    doc.text(`Phòng thi: ${group.room.name}`, marginX + contentW * 0.65, y);
-
-    y += 5.5;
-    doc.text(`Lớp: ${classLabel}`, marginX, y);
-    doc.text(`Trường: ${schoolLabel}`, marginX + contentW * 0.34, y);
-
-    y += 5.5;
-    doc.text(`Môn thi: ${group.subjectName}`, marginX, y);
-    doc.text(`Ngày thi: ${formatDateVN(group.examDate)}`, marginX + contentW * 0.65, y);
-
-    y += 4;
-
-    autoTable(doc, {
-      startY: y,
-      margin: { left: marginX, right: marginX, top: 14, bottom: 16 },
-      head: [
-        [
-          'STT',
-          'Số báo danh',
-          'Họ và tên học sinh',
-          'Năm sinh',
-          'Số tờ/ Mã đề',
-          'Ký nộp bài',
-          'Ghi chú',
-        ],
-      ],
-      body: sorted.map((s, idx) => [
-        String(idx + 1),
-        s.sbd || '',
-        s.fullName,
-        extractBirthYear(s.dob),
-        '',
-        '',
-        '',
-      ]),
-      theme: 'grid',
-      styles: {
-        font: 'LiberationSerif',
-        fontSize: fontSize - 2,
-        textColor: [0, 0, 0],
-        lineColor: [0, 0, 0],
-        lineWidth: 0.2,
-        cellPadding: { top: 1.6, bottom: 1.6, left: 1.4, right: 1.4 },
-        valign: 'middle',
-      },
-      headStyles: {
-        fillColor: [255, 255, 255],
-        textColor: [0, 0, 0],
-        fontStyle: 'bold',
-        halign: 'center',
-      },
-      columnStyles: {
-        0: { cellWidth: contentW * 0.06, halign: 'center' },
-        1: { cellWidth: contentW * 0.12, halign: 'center' },
-        2: { cellWidth: contentW * 0.34, halign: 'left' },
-        3: { cellWidth: contentW * 0.10, halign: 'center' },
-        4: { cellWidth: contentW * 0.11, halign: 'center' },
-        5: { cellWidth: contentW * 0.15, halign: 'center' },
-        6: { cellWidth: contentW * 0.12, halign: 'center' },
-      },
-      rowPageBreak: 'avoid',
-    });
-
-    const finalY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
-    const pageH = doc.internal.pageSize.getHeight();
-    let sy = finalY + 6;
-    if (sy + 48 > pageH) {
-      doc.addPage();
-      sy = 18;
-    }
-
-    doc.setFont('LiberationSerif', 'normal');
-    doc.setFontSize(fontSize - 1);
-    doc.text(
-      'Tổng số học sinh trong danh sách: ..........     Có mặt: ..........     Vắng mặt: ..........',
-      marginX,
-      sy
-    );
-
-    sy += 5.5;
-    doc.text(
-      'Tổng số bài thu: .......... bài     Tổng số tờ giấy làm bài: .......... tờ',
-      marginX,
-      sy
-    );
-
-    sy += 5.5;
-    doc.text(
-      'Tình trạng bài thu / các trường hợp đặc biệt: ...............................................................................',
-      marginX,
-      sy
-    );
-
-    sy += 5.5;
-    doc.text(
-      '.....................................................................................................................................................',
-      marginX,
-      sy
-    );
-
-    sy += 9;
-    if (sy + 26 > pageH) {
-      doc.addPage();
-      sy = 18;
-    }
-
-    const c1 = marginX + contentW * 0.25;
-    const c2 = marginX + contentW * 0.75;
-
-    doc.setFont('LiberationSerif', 'bold');
-    doc.setFontSize(fontSize - 1);
-    doc.text('CÁN BỘ COI THI 1', c1, sy, { align: 'center' });
-    doc.text('CÁN BỘ COI THI 2', c2, sy, { align: 'center' });
-
-    doc.setFont('LiberationSerif', 'italic');
-    doc.setFontSize(fontSize - 2);
-    doc.text('(Ký, ghi rõ họ tên)', c1, sy + 5, { align: 'center' });
-    doc.text('(Ký, ghi rõ họ tên)', c2, sy + 5, { align: 'center' });
-  });
-
-  saveAs(doc.output('blob'), `Phieu_thu_bai_${sanitizeFileName(exam.name)}.pdf`);
+  const blob = await buildSubmissionSheetsPdfBlob(exam, groups, options);
+  saveAs(blob, `Phieu_thu_bai_${sanitizeFileName(exam.name)}.pdf`);
 }
 
 // ============================================================================
-// 3. PHIẾU CHẤM BÀI (Đầu mục giống Phiếu thu bài, bảng biểu để trống)
+// 3. PHIẾU CHẤM BÀI (Tự căn 1 trang A4 - Đầu mục giống Phiếu thu bài, bảng để trống)
 // ============================================================================
 
 export interface GradingExportGroup {
@@ -1315,54 +1975,83 @@ export interface GradingExportGroup {
   sheet: GradingSheet;
 }
 
-export async function exportGradingSheetsDocx(
+export async function buildGradingSheetsDocxBlob(
   exam: Exam,
   groups: GradingExportGroup[],
   options: ExportOptions
-): Promise<void> {
-  const sizePt = options.fontSize;
-  const contentWidth = getDocxContentWidthDxa(options.orientation);
-  // STT | Số phách | Điểm bằng số | Điểm bằng chữ | Ghi chú
+): Promise<Blob> {
+  if (groups.length === 0) {
+    throw new Error('Không có phiếu chấm bài để xuất tệp Word.');
+  }
+  const basePt = options.fontSize;
   const weights = [0.08, 0.18, 0.16, 0.34, 0.24];
-  const colWidths = weights.map((w) => Math.floor(contentWidth * w));
-  colWidths[3] += contentWidth - colWidths.reduce((a, b) => a + b, 0);
-
-  const leftHdrW = Math.floor(contentWidth * 0.42);
-  const rightHdrW = contentWidth - leftHdrW;
-
-  const metaLeftW = Math.floor(contentWidth * 0.62);
-  const metaRightW = contentWidth - metaLeftW;
-  const metaClassW = Math.floor(contentWidth * 0.34);
-  const metaSchoolW = contentWidth - metaClassW;
 
   const sections = groups.map((group) => {
     const sorted = sortStudentsBySbd(group.students);
     const classLabel = formatClassLabel(sorted);
     const schoolLabel = formatSchoolLabel(sorted);
 
+    const dataRowTexts = sorted.map((_, idx) => [String(idx + 1), '', '', '', '']);
+
+    const fit = computeDocxFitLayout({
+      orientation: options.orientation,
+      baseFontPt: basePt,
+      colWeights: weights,
+      headerRowTexts: [
+        ['STT', 'Số phách', 'Điểm chấm', 'Ghi chú'],
+        ['', '', 'Điểm bằng số', 'Điểm bằng chữ', ''],
+      ],
+      dataRowTexts,
+      extraFixedBlocksAtScale1Dxa: 3200,
+      sigGapAtScale1Dxa: 420,
+    });
+
+    const colWidths = weights.map((w) => Math.floor(fit.contentWidthDxa * w));
+    colWidths[3] += fit.contentWidthDxa - colWidths.reduce((a, b) => a + b, 0);
+
+    const leftHdrW = Math.floor(fit.contentWidthDxa * 0.42);
+    const rightHdrW = fit.contentWidthDxa - leftHdrW;
+
+    const metaLeftW = Math.floor(fit.contentWidthDxa * 0.62);
+    const metaRightW = fit.contentWidthDxa - metaLeftW;
+    const metaClassW = Math.floor(fit.contentWidthDxa * 0.34);
+    const metaSchoolW = fit.contentWidthDxa - metaClassW;
+
     const headerRow1 = new TableRow({
       tableHeader: true,
       cantSplit: true,
       children: [
-        makeDocxCell('STT', colWidths[0], sizePt, {
+        makeDocxCell('STT', colWidths[0], fit.bodyPt, {
           bold: true,
           align: AlignmentType.CENTER,
           rowSpan: 2,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
         }),
-        makeDocxCell('Số phách', colWidths[1], sizePt, {
+        makeDocxCell('Số phách', colWidths[1], fit.bodyPt, {
           bold: true,
           align: AlignmentType.CENTER,
           rowSpan: 2,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
         }),
-        makeDocxCell('Điểm chấm', colWidths[2] + colWidths[3], sizePt, {
+        makeDocxCell('Điểm chấm', colWidths[2] + colWidths[3], fit.bodyPt, {
           bold: true,
           align: AlignmentType.CENTER,
           columnSpan: 2,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
         }),
-        makeDocxCell('Ghi chú', colWidths[4], sizePt, {
+        makeDocxCell('Ghi chú', colWidths[4], fit.bodyPt, {
           bold: true,
           align: AlignmentType.CENTER,
           rowSpan: 2,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
         }),
       ],
     });
@@ -1371,13 +2060,19 @@ export async function exportGradingSheetsDocx(
       tableHeader: true,
       cantSplit: true,
       children: [
-        makeDocxCell('Điểm bằng số', colWidths[2], sizePt, {
+        makeDocxCell('Điểm bằng số', colWidths[2], fit.bodyPt, {
           bold: true,
           align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
         }),
-        makeDocxCell('Điểm bằng chữ', colWidths[3], sizePt, {
+        makeDocxCell('Điểm bằng chữ', colWidths[3], fit.bodyPt, {
           bold: true,
           align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
         }),
       ],
     });
@@ -1386,17 +2081,45 @@ export async function exportGradingSheetsDocx(
       new TableRow({
         cantSplit: true,
         children: [
-          makeDocxCell(String(idx + 1), colWidths[0], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell('', colWidths[1], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell('', colWidths[2], sizePt, { align: AlignmentType.CENTER }),
-          makeDocxCell('', colWidths[3], sizePt, { align: AlignmentType.LEFT }),
-          makeDocxCell('', colWidths[4], sizePt, { align: AlignmentType.LEFT }),
+          makeDocxCell(String(idx + 1), colWidths[0], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell('', colWidths[1], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell('', colWidths[2], fit.bodyPt, {
+            align: AlignmentType.CENTER,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell('', colWidths[3], fit.bodyPt, {
+            align: AlignmentType.LEFT,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell('', colWidths[4], fit.bodyPt, {
+            align: AlignmentType.LEFT,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
         ],
       })
     );
 
+    const topHdrPt = Math.max(7.5, fit.hdrPt - 1);
+    const metaPadV = Math.max(15, Math.round(40 * fit.scale));
+
     const topHeaderTable = new Table({
-      width: { size: contentWidth, type: WidthType.DXA },
+      width: { size: fit.contentWidthDxa, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
       borders: NO_BORDERS,
       rows: [
@@ -1409,18 +2132,18 @@ export async function exportGradingSheetsDocx(
               children: [
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
-                  spacing: { before: 0, after: 20 },
-                  children: [makeRun('UBND XÃ BA VÌ', sizePt - 1)],
+                  spacing: { before: 0, after: 15 },
+                  children: [makeRun('UBND XÃ BA VÌ', topHdrPt)],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
-                  spacing: { before: 0, after: 20 },
-                  children: [makeRun('TRƯỜNG TH&THCS BA VÌ', sizePt - 1, { bold: true })],
+                  spacing: { before: 0, after: 15 },
+                  children: [makeRun('TRƯỜNG TH&THCS BA VÌ', topHdrPt, { bold: true })],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 0, after: 0 },
-                  children: [makeRun(`KỲ THI: ${exam.name}`, sizePt - 1)],
+                  children: [makeRun(`KỲ THI: ${exam.name}`, topHdrPt)],
                 }),
               ],
             }),
@@ -1430,15 +2153,15 @@ export async function exportGradingSheetsDocx(
               children: [
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
-                  spacing: { before: 0, after: 20 },
+                  spacing: { before: 0, after: 15 },
                   children: [
-                    makeRun('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', sizePt - 1, { bold: true }),
+                    makeRun('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', topHdrPt, { bold: true }),
                   ],
                 }),
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 0, after: 0 },
-                  children: [makeRun('Độc lập – Tự do – Hạnh Phúc', sizePt - 1, { bold: true })],
+                  children: [makeRun('Độc lập – Tự do – Hạnh Phúc', topHdrPt, { bold: true })],
                 }),
               ],
             }),
@@ -1448,27 +2171,49 @@ export async function exportGradingSheetsDocx(
     });
 
     const metaTable = new Table({
-      width: { size: contentWidth, type: WidthType.DXA },
+      width: { size: fit.contentWidthDxa, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
       borders: NO_BORDERS,
       rows: [
         new TableRow({
           children: [
-            makeDocxCell(`Điểm thi: ${group.siteName}`, metaLeftW, sizePt, { noBorder: true }),
-            makeDocxCell(`Phòng thi: ${group.scopeLabel}`, metaRightW, sizePt, { noBorder: true }),
-          ],
-        }),
-        new TableRow({
-          children: [
-            makeDocxCell(`Lớp: ${classLabel}`, metaClassW, sizePt, { noBorder: true }),
-            makeDocxCell(`Trường: ${schoolLabel}`, metaSchoolW, sizePt, { noBorder: true }),
-          ],
-        }),
-        new TableRow({
-          children: [
-            makeDocxCell(`Môn thi: ${group.subjectName}`, metaLeftW, sizePt, { noBorder: true }),
-            makeDocxCell(`Ngày thi: ${formatDateVN(group.examDate)}`, metaRightW, sizePt, {
+            makeDocxCell(`Điểm thi: ${group.siteName}`, metaLeftW, fit.hdrPt, {
               noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
+            }),
+            makeDocxCell(`Phòng thi: ${group.scopeLabel}`, metaRightW, fit.hdrPt, {
+              noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
+            }),
+          ],
+        }),
+        new TableRow({
+          children: [
+            makeDocxCell(`Lớp: ${classLabel}`, metaClassW, fit.hdrPt, {
+              noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
+            }),
+            makeDocxCell(`Trường: ${schoolLabel}`, metaSchoolW, fit.hdrPt, {
+              noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
+            }),
+          ],
+        }),
+        new TableRow({
+          children: [
+            makeDocxCell(`Môn thi: ${group.subjectName}`, metaLeftW, fit.hdrPt, {
+              noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
+            }),
+            makeDocxCell(`Ngày thi: ${formatDateVN(group.examDate)}`, metaRightW, fit.hdrPt, {
+              noBorder: true,
+              padV: metaPadV,
+              lineSpacingDxa: Math.max(185, Math.round(fit.hdrPt * 22)),
             }),
           ],
         }),
@@ -1476,44 +2221,72 @@ export async function exportGradingSheetsDocx(
     });
 
     return {
-      properties: buildDocxSectionProperties(options.orientation),
+      properties: buildDocxSectionProperties(fit, options.orientation),
       children: [
         topHeaderTable,
         new Paragraph({
           alignment: AlignmentType.CENTER,
-          spacing: { before: 160, after: 100 },
-          children: [makeRun('PHIẾU CHẤM BÀI', sizePt + 1, { bold: true })],
+          spacing: {
+            before: Math.max(50, Math.round(130 * fit.scale)),
+            after: Math.max(30, Math.round(80 * fit.scale)),
+          },
+          children: [makeRun('PHIẾU CHẤM BÀI', fit.hdrPt + 1, { bold: true })],
         }),
         metaTable,
-        new Paragraph({ spacing: { before: 60, after: 60 }, children: [] }),
+        new Paragraph({
+          spacing: {
+            before: Math.max(20, Math.round(45 * fit.scale)),
+            after: Math.max(20, Math.round(45 * fit.scale)),
+          },
+          children: [],
+        }),
         new Table({
-          width: { size: contentWidth, type: WidthType.DXA },
+          width: { size: fit.contentWidthDxa, type: WidthType.DXA },
           layout: TableLayoutType.FIXED,
           rows: [headerRow1, headerRow2, ...dataRows],
         }),
-        new Paragraph({ spacing: { before: 120, after: 40 }, children: [] }),
+        new Paragraph({
+          keepNext: true,
+          spacing: {
+            before: Math.max(30, Math.round(90 * fit.scale)),
+            after: Math.max(15, Math.round(30 * fit.scale)),
+          },
+          children: [],
+        }),
         buildSignatureTableDocx(
           [
             { title: 'CÁN BỘ CHẤM THI 1', subtitle: '(Ký, ghi rõ họ tên)', name: '' },
             { title: 'CÁN BỘ CHẤM THI 2', subtitle: '(Ký, ghi rõ họ tên)', name: '' },
           ],
-          contentWidth,
-          sizePt
+          fit.contentWidthDxa,
+          fit.hdrPt,
+          fit.sigGapDxa
         ),
       ],
     };
   });
 
   const doc = new Document({ sections });
-  const blob = await Packer.toBlob(doc);
-  saveAs(blob, `Phieu_cham_bai_${sanitizeFileName(exam.name)}.docx`);
+  return Packer.toBlob(doc);
 }
 
-export async function exportGradingSheetsExcel(
+export async function exportGradingSheetsDocx(
   exam: Exam,
   groups: GradingExportGroup[],
   options: ExportOptions
 ): Promise<void> {
+  const blob = await buildGradingSheetsDocxBlob(exam, groups, options);
+  saveAs(blob, `Phieu_cham_bai_${sanitizeFileName(exam.name)}.docx`);
+}
+
+export async function buildGradingSheetsExcelBlob(
+  exam: Exam,
+  groups: GradingExportGroup[],
+  options: ExportOptions
+): Promise<Blob> {
+  if (groups.length === 0) {
+    throw new Error('Không có phiếu chấm bài để xuất tệp Excel.');
+  }
   const wb = new ExcelJS.Workbook();
   const usedNames = new Set<string>();
   const fontSize = options.fontSize;
@@ -1527,8 +2300,9 @@ export async function exportGradingSheetsExcel(
         orientation: options.orientation,
         fitToPage: true,
         fitToWidth: 1,
-        fitToHeight: 0,
-        margins: { left: 0.45, right: 0.45, top: 0.55, bottom: 0.55, header: 0.25, footer: 0.25 },
+        fitToHeight: 1,
+        horizontalCentered: true,
+        margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
       },
     });
 
@@ -1567,7 +2341,7 @@ export async function exportGradingSheetsExcel(
     ws.mergeCells('A3:B3');
     ws.getCell('A3').value = `KỲ THI: ${exam.name}`;
     ws.getCell('A3').font = { name: 'Times New Roman', size: fontSize - 1 };
-    ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
 
     ws.mergeCells('A5:E5');
     ws.getCell('A5').value = 'PHIẾU CHẤM BÀI';
@@ -1666,10 +2440,205 @@ export async function exportGradingSheetsExcel(
   });
 
   const buffer = await wb.xlsx.writeBuffer();
-  saveAs(
-    new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-    `Phieu_cham_bai_${sanitizeFileName(exam.name)}.xlsx`
-  );
+  return new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+export async function exportGradingSheetsExcel(
+  exam: Exam,
+  groups: GradingExportGroup[],
+  options: ExportOptions
+): Promise<void> {
+  const blob = await buildGradingSheetsExcelBlob(exam, groups, options);
+  saveAs(blob, `Phieu_cham_bai_${sanitizeFileName(exam.name)}.xlsx`);
+}
+
+export async function buildGradingSheetsPdfBlob(
+  exam: Exam,
+  groups: GradingExportGroup[],
+  options: ExportOptions
+): Promise<Blob> {
+  if (groups.length === 0) {
+    throw new Error('Không có phiếu chấm bài để xuất tệp PDF.');
+  }
+  const [doc, scratch] = await Promise.all([
+    createVietnamesePdf(options.orientation),
+    createVietnamesePdf(options.orientation),
+  ]);
+  const fontSize = options.fontSize;
+
+  groups.forEach((group, gIdx) => {
+    const sorted = sortStudentsBySbd(group.students);
+    const classLabel = formatClassLabel(sorted);
+    const schoolLabel = formatSchoolLabel(sorted);
+
+    const renderGroup = (targetDoc: jsPDF, scale: number): number => {
+      const pageW = targetDoc.internal.pageSize.getWidth();
+      const marginX =
+        options.orientation === 'portrait'
+          ? scale >= 0.85
+            ? 14
+            : scale >= 0.68
+              ? 11
+              : 8
+          : scale >= 0.85
+            ? 14
+            : 9;
+      const topY = scale >= 0.85 ? 14 : scale >= 0.68 ? 10 : scale >= 0.5 ? 8 : 5.5;
+      const marginBottom = scale >= 0.85 ? 12 : scale >= 0.68 ? 9 : scale >= 0.5 ? 7 : 5;
+      const contentW = pageW - marginX * 2;
+
+      const hdrFactor = Math.min(1, 0.28 + 0.72 * scale);
+      const topHdrPt = Math.max(6.2, (fontSize - 2) * hdrFactor);
+      const titlePt = Math.max(7.2, (fontSize + 1) * hdrFactor);
+      const metaPt = Math.max(6.2, (fontSize - 1) * hdrFactor);
+      const hdrLineH = Math.max(2.9, 4.8 * hdrFactor);
+
+      const tableFontPt = Math.max(4.4, (fontSize - 2) * scale);
+      const padV = Math.max(0.22, 1.9 * scale);
+      const padH = Math.max(0.6, 1.4 * scale);
+
+      const leftMaxW = contentW * 0.42;
+      const rightMaxW = contentW * 0.54;
+      const leftCenterX = marginX + leftMaxW / 2;
+      const rightCenterX = marginX + contentW - rightMaxW / 2;
+
+      targetDoc.setFontSize(topHdrPt);
+      targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
+      targetDoc.text('UBND XÃ BA VÌ', leftCenterX, topY, { align: 'center' });
+      targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
+      targetDoc.text('TRƯỜNG TH&THCS BA VÌ', leftCenterX, topY + hdrLineH, { align: 'center' });
+      targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
+      const leftEndY = drawWrappedCenterLines(
+        targetDoc,
+        [`KỲ THI: ${exam.name}`],
+        leftCenterX,
+        topY + hdrLineH * 2,
+        leftMaxW,
+        hdrLineH * 0.95
+      );
+
+      targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
+      const rightEndY = drawWrappedCenterLines(
+        targetDoc,
+        ['CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', 'Độc lập – Tự do – Hạnh Phúc'],
+        rightCenterX,
+        topY,
+        rightMaxW,
+        hdrLineH
+      );
+
+      let y = Math.max(leftEndY, rightEndY) + Math.max(1.5, 2.8 * hdrFactor);
+      targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
+      targetDoc.setFontSize(titlePt);
+      targetDoc.text('PHIẾU CHẤM BÀI', pageW / 2, y, { align: 'center' });
+
+      y += Math.max(4, 6 * hdrFactor);
+      targetDoc.setFont(PDF_FONT_FAMILY, 'normal');
+      targetDoc.setFontSize(metaPt);
+      y = drawTwoColMetaRow(
+        targetDoc,
+        `Điểm thi: ${group.siteName}`,
+        `Phòng thi: ${group.scopeLabel}`,
+        marginX,
+        contentW * 0.62,
+        marginX + contentW * 0.65,
+        contentW * 0.35,
+        y,
+        hdrLineH
+      );
+      y = drawTwoColMetaRow(
+        targetDoc,
+        `Lớp: ${classLabel}`,
+        `Trường: ${schoolLabel}`,
+        marginX,
+        contentW * 0.32,
+        marginX + contentW * 0.34,
+        contentW * 0.66,
+        y,
+        hdrLineH
+      );
+      y = drawTwoColMetaRow(
+        targetDoc,
+        `Môn thi: ${group.subjectName}`,
+        `Ngày thi: ${formatDateVN(group.examDate)}`,
+        marginX,
+        contentW * 0.62,
+        marginX + contentW * 0.65,
+        contentW * 0.35,
+        y,
+        hdrLineH
+      );
+
+      y += Math.max(0.8, 1.5 * scale);
+
+      autoTable(targetDoc, {
+        startY: y,
+        margin: { left: marginX, right: marginX, top: topY, bottom: marginBottom },
+        head: [
+          [
+            { content: 'STT', rowSpan: 2 },
+            { content: 'Số phách', rowSpan: 2 },
+            { content: 'Điểm chấm', colSpan: 2 },
+            { content: 'Ghi chú', rowSpan: 2 },
+          ],
+          [{ content: 'Điểm bằng số' }, { content: 'Điểm bằng chữ' }],
+        ],
+        body: sorted.map((_, idx) => [String(idx + 1), '', '', '', '']),
+        theme: 'grid',
+        styles: {
+          font: PDF_FONT_FAMILY,
+          fontSize: tableFontPt,
+          textColor: [0, 0, 0],
+          lineColor: [0, 0, 0],
+          lineWidth: 0.2,
+          cellPadding: { top: padV, bottom: padV, left: padH, right: padH },
+          valign: 'middle',
+        },
+        headStyles: {
+          fillColor: [255, 255, 255],
+          textColor: [0, 0, 0],
+          fontStyle: 'bold',
+          halign: 'center',
+        },
+        columnStyles: {
+          0: { cellWidth: contentW * 0.08, halign: 'center' },
+          1: { cellWidth: contentW * 0.18, halign: 'center' },
+          2: { cellWidth: contentW * 0.16, halign: 'center' },
+          3: { cellWidth: contentW * 0.34, halign: 'left' },
+          4: { cellWidth: contentW * 0.24, halign: 'left' },
+        },
+        rowPageBreak: 'avoid',
+      });
+
+      const finalY = (targetDoc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable
+        .finalY;
+      const sy = finalY + Math.max(4, 7.5 * hdrFactor);
+
+      const c1 = marginX + contentW * 0.25;
+      const c2 = marginX + contentW * 0.75;
+
+      targetDoc.setFont(PDF_FONT_FAMILY, 'bold');
+      targetDoc.setFontSize(metaPt);
+      targetDoc.text('CÁN BỘ CHẤM THI 1', c1, sy, { align: 'center' });
+      targetDoc.text('CÁN BỘ CHẤM THI 2', c2, sy, { align: 'center' });
+
+      const sigSubY = sy + Math.max(3.5, 4.8 * hdrFactor);
+      targetDoc.setFont(PDF_FONT_FAMILY, 'italic');
+      targetDoc.setFontSize(topHdrPt);
+      targetDoc.text('(Ký, ghi rõ họ tên)', c1, sigSubY, { align: 'center' });
+      targetDoc.text('(Ký, ghi rõ họ tên)', c2, sigSubY, { align: 'center' });
+
+      return sigSubY + 2;
+    };
+
+    const bestScale = findBestSinglePagePdfScale(scratch, renderGroup);
+    if (gIdx > 0) doc.addPage();
+    renderGroup(doc, bestScale);
+  });
+
+  return doc.output('blob');
 }
 
 export async function exportGradingSheetsPdf(
@@ -1677,117 +2646,422 @@ export async function exportGradingSheetsPdf(
   groups: GradingExportGroup[],
   options: ExportOptions
 ): Promise<void> {
-  const doc = await createVietnamesePdf(options.orientation);
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const marginX = options.orientation === 'portrait' ? 14 : 15;
-  const contentW = pageWidth - marginX * 2;
-  const fontSize = options.fontSize;
+  const blob = await buildGradingSheetsPdfBlob(exam, groups, options);
+  saveAs(blob, `Phieu_cham_bai_${sanitizeFileName(exam.name)}.pdf`);
+}
 
-  groups.forEach((group, gIdx) => {
-    if (gIdx > 0) doc.addPage();
-    const sorted = sortStudentsBySbd(group.students);
-    const classLabel = formatClassLabel(sorted);
-    const schoolLabel = formatSchoolLabel(sorted);
+// ============================================================================
+// 4. XUẤT TRỌN BỘ HỒ SƠ KỲ THI DẠNG FILE NÉN (.ZIP - MỞ BẰNG WINRAR)
+// ============================================================================
 
-    const leftCenterX = marginX + contentW * 0.21;
-    const rightCenterX = marginX + contentW * 0.72;
+export type ArchiveFormatChoice = 'all' | 'pdf' | 'docx' | 'xlsx';
 
-    let y = 15;
-    doc.setFont('LiberationSerif', 'normal');
-    doc.setFontSize(fontSize - 2);
-    doc.text('UBND XÃ BA VÌ', leftCenterX, y, { align: 'center' });
-    doc.setFont('LiberationSerif', 'bold');
-    doc.text('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', rightCenterX, y, { align: 'center' });
+export interface ExamFormsBundleData {
+  attendanceGroups: AttendanceExportRoomGroup[];
+  submissionGroups: SubmissionExportGroup[];
+  gradingGroups: GradingExportGroup[];
+  unsplitPlansCount: number;
+}
 
-    y += 5;
-    doc.text('TRƯỜNG TH&THCS BA VÌ', leftCenterX, y, { align: 'center' });
-    doc.text('Độc lập – Tự do – Hạnh Phúc', rightCenterX, y, { align: 'center' });
+export function collectAllExamFormGroups(exam: Exam, students: Student[]): ExamFormsBundleData {
+  const normalized = normalizeExam(exam);
+  const subjects = normalized.subjects ?? [];
+  const attendanceGroups: AttendanceExportRoomGroup[] = [];
+  const submissionGroups: SubmissionExportGroup[] = [];
+  const gradingGroups: GradingExportGroup[] = [];
+  let unsplitPlansCount = 0;
 
-    y += 5;
-    doc.setFont('LiberationSerif', 'normal');
-    doc.text(`KỲ THI: ${exam.name}`, leftCenterX, y, { align: 'center' });
+  for (const sched of subjects) {
+    const targetSites: ExamSite[] = ALL_SITES.filter((st) => sched.sites.includes(st));
+    for (const site of targetSites) {
+      const eligible = sortStudentsBySbd(
+        getStudentsForScheduleAndSite(students, sched, site, true)
+      );
+      const plan = normalized.roomPlans?.[getPlanKey(sched.id, site)];
+      const baseStudents =
+        eligible.length > 0
+          ? eligible
+          : plan && plan.rooms.length > 0
+            ? sortStudentsBySbd(students.filter((s) => s.site === site))
+            : [];
+      if (baseStudents.length === 0) continue;
 
-    y += 8;
-    doc.setFont('LiberationSerif', 'bold');
-    doc.setFontSize(fontSize + 1);
-    doc.text('PHIẾU CHẤM BÀI', pageWidth / 2, y, { align: 'center' });
+      const sessionLabel = normalizeSessionLabel(sched.session);
 
-    y += 7;
-    doc.setFont('LiberationSerif', 'normal');
-    doc.setFontSize(fontSize - 1);
-    doc.text(`Điểm thi: ${group.siteName}`, marginX, y);
-    doc.text(`Phòng thi: ${group.scopeLabel}`, marginX + contentW * 0.65, y);
+      if (plan && plan.rooms.length > 0) {
+        const hasExplicit = plan.assignments && Object.keys(plan.assignments).length > 0;
+        for (const room of plan.rooms) {
+          const roomStus = baseStudents.filter((s) => {
+            const assignedId = hasExplicit ? plan.assignments[s.id] : s.roomId;
+            return assignedId === room.id;
+          });
+          if (roomStus.length === 0) continue;
 
-    y += 5.5;
-    doc.text(`Lớp: ${classLabel}`, marginX, y);
-    doc.text(`Trường: ${schoolLabel}`, marginX + contentW * 0.34, y);
+          attendanceGroups.push({
+            subjectName: sched.subjectName,
+            examDate: sched.examDate,
+            session: sessionLabel,
+            siteName: site,
+            roomLabel: room.name,
+            proctor1: room.proctor1,
+            proctor2: room.proctor2,
+            students: roomStus,
+          });
 
-    y += 5.5;
-    doc.text(`Môn thi: ${group.subjectName}`, marginX, y);
-    doc.text(`Ngày thi: ${formatDateVN(group.examDate)}`, marginX + contentW * 0.65, y);
+          const subEntries: Record<string, SubmissionSheetEntry> = {};
+          const gradEntries: Record<string, GradingEntry> = {};
+          for (const st of roomStus) {
+            subEntries[st.id] = {
+              studentId: st.id,
+              absent: false,
+              paperCount: 0,
+              signed: false,
+            };
+            gradEntries[st.id] = {
+              studentId: st.id,
+              phach: '',
+              score: '',
+              note: '',
+            };
+          }
 
-    y += 4;
+          submissionGroups.push({
+            subjectName: sched.subjectName,
+            examDate: sched.examDate,
+            session: sessionLabel,
+            durationMinutes: sched.durationMinutes,
+            siteName: site,
+            room,
+            students: roomStus,
+            sheet: {
+              id: `${normalized.id}__${sched.id}__${site}__${room.id}`,
+              examId: normalized.id,
+              scheduleId: sched.id,
+              site,
+              roomId: room.id,
+              proctor1: '',
+              proctor2: '',
+              receiver: '',
+              notes: '',
+              entries: subEntries,
+              updatedAt: new Date().toISOString(),
+            },
+          });
 
-    autoTable(doc, {
-      startY: y,
-      margin: { left: marginX, right: marginX, top: 14, bottom: 16 },
-      head: [
-        [
-          { content: 'STT', rowSpan: 2 },
-          { content: 'Số phách', rowSpan: 2 },
-          { content: 'Điểm chấm', colSpan: 2 },
-          { content: 'Ghi chú', rowSpan: 2 },
-        ],
-        [{ content: 'Điểm bằng số' }, { content: 'Điểm bằng chữ' }],
-      ],
-      body: sorted.map((_, idx) => [String(idx + 1), '', '', '', '']),
-      theme: 'grid',
-      styles: {
-        font: 'LiberationSerif',
-        fontSize: fontSize - 2,
-        textColor: [0, 0, 0],
-        lineColor: [0, 0, 0],
-        lineWidth: 0.2,
-        cellPadding: { top: 2, bottom: 2, left: 1.5, right: 1.5 },
-        valign: 'middle',
-      },
-      headStyles: {
-        fillColor: [255, 255, 255],
-        textColor: [0, 0, 0],
-        fontStyle: 'bold',
-        halign: 'center',
-      },
-      columnStyles: {
-        0: { cellWidth: contentW * 0.08, halign: 'center' },
-        1: { cellWidth: contentW * 0.18, halign: 'center' },
-        2: { cellWidth: contentW * 0.16, halign: 'center' },
-        3: { cellWidth: contentW * 0.34, halign: 'left' },
-        4: { cellWidth: contentW * 0.24, halign: 'left' },
-      },
-      rowPageBreak: 'avoid',
-    });
+          gradingGroups.push({
+            subjectName: sched.subjectName,
+            examDate: sched.examDate,
+            siteName: site,
+            scopeLabel: room.name,
+            students: roomStus,
+            sheet: {
+              id: `${normalized.id}__${sched.id}__${site}__${room.id}`,
+              examId: normalized.id,
+              scheduleId: sched.id,
+              site,
+              scopeId: room.id,
+              examiner1: '',
+              examiner2: '',
+              teamLeader: '',
+              usePhach: true,
+              notes: '',
+              entries: gradEntries,
+              updatedAt: new Date().toISOString(),
+            },
+          });
+        }
 
-    const finalY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
-    const pageH = doc.internal.pageSize.getHeight();
-    let sy = finalY + 9;
-    if (sy + 26 > pageH) {
-      doc.addPage();
-      sy = 18;
+        const unassigned = baseStudents.filter((s) => {
+          const assignedId = hasExplicit ? plan.assignments[s.id] : s.roomId;
+          return !assignedId;
+        });
+        if (unassigned.length > 0) {
+          attendanceGroups.push({
+            subjectName: sched.subjectName,
+            examDate: sched.examDate,
+            session: sessionLabel,
+            siteName: site,
+            roomLabel: 'Chưa xếp phòng',
+            proctor1: '',
+            proctor2: '',
+            students: unassigned,
+          });
+        }
+      } else {
+        unsplitPlansCount += 1;
+        const fallbackRoom: ExamRoom = {
+          id: `${sched.id}_${site}_all`,
+          name: 'Toàn điểm thi (Chưa chia phòng)',
+          capacity: baseStudents.length,
+          proctor1: '',
+          proctor2: '',
+        };
+
+        attendanceGroups.push({
+          subjectName: sched.subjectName,
+          examDate: sched.examDate,
+          session: sessionLabel,
+          siteName: site,
+          roomLabel: fallbackRoom.name,
+          proctor1: '',
+          proctor2: '',
+          students: baseStudents,
+        });
+
+        const subEntries: Record<string, SubmissionSheetEntry> = {};
+        const gradEntries: Record<string, GradingEntry> = {};
+        for (const st of baseStudents) {
+          subEntries[st.id] = {
+            studentId: st.id,
+            absent: false,
+            paperCount: 0,
+            signed: false,
+          };
+          gradEntries[st.id] = {
+            studentId: st.id,
+            phach: '',
+            score: '',
+            note: '',
+          };
+        }
+
+        submissionGroups.push({
+          subjectName: sched.subjectName,
+          examDate: sched.examDate,
+          session: sessionLabel,
+          durationMinutes: sched.durationMinutes,
+          siteName: site,
+          room: fallbackRoom,
+          students: baseStudents,
+          sheet: {
+            id: `${normalized.id}__${sched.id}__${site}__ALL`,
+            examId: normalized.id,
+            scheduleId: sched.id,
+            site,
+            roomId: fallbackRoom.id,
+            proctor1: '',
+            proctor2: '',
+            receiver: '',
+            notes: '',
+            entries: subEntries,
+            updatedAt: new Date().toISOString(),
+          },
+        });
+
+        gradingGroups.push({
+          subjectName: sched.subjectName,
+          examDate: sched.examDate,
+          siteName: site,
+          scopeLabel: 'Toàn điểm thi',
+          students: baseStudents,
+          sheet: {
+            id: `${normalized.id}__${sched.id}__${site}__ALL`,
+            examId: normalized.id,
+            scheduleId: sched.id,
+            site,
+            scopeId: 'ALL',
+            examiner1: '',
+            examiner2: '',
+            teamLeader: '',
+            usePhach: true,
+            notes: '',
+            entries: gradEntries,
+            updatedAt: new Date().toISOString(),
+          },
+        });
+      }
     }
+  }
 
-    const c1 = marginX + contentW * 0.25;
-    const c2 = marginX + contentW * 0.75;
+  return {
+    attendanceGroups,
+    submissionGroups,
+    gradingGroups,
+    unsplitPlansCount,
+  };
+}
 
-    doc.setFont('LiberationSerif', 'bold');
-    doc.setFontSize(fontSize - 1);
-    doc.text('CÁN BỘ CHẤM THI 1', c1, sy, { align: 'center' });
-    doc.text('CÁN BỘ CHẤM THI 2', c2, sy, { align: 'center' });
+export async function buildExamFormsArchiveZipBlob(
+  exam: Exam,
+  students: Student[],
+  formatChoice: ArchiveFormatChoice = 'all',
+  options?: {
+    attendanceOrientation?: PaperOrientation;
+    sheetOrientation?: PaperOrientation;
+    fontSize?: ExportFontSize;
+    includeMinutes?: boolean;
+  }
+): Promise<{
+  blob: Blob;
+  filename: string;
+  fileCount: number;
+  bundleData: ExamFormsBundleData;
+}> {
+  const bundleData = collectAllExamFormGroups(exam, students);
+  const includeMinutes = options?.includeMinutes ?? false;
+  if (
+    !includeMinutes &&
+    bundleData.attendanceGroups.length === 0 &&
+    bundleData.submissionGroups.length === 0 &&
+    bundleData.gradingGroups.length === 0
+  ) {
+    throw new Error(
+      'Chưa có dữ liệu thí sinh hợp lệ để tạo gói hồ sơ. Vui lòng nhập danh sách học sinh và gán điểm thi trước.'
+    );
+  }
 
-    doc.setFont('LiberationSerif', 'italic');
-    doc.setFontSize(fontSize - 2);
-    doc.text('(Ký, ghi rõ họ tên)', c1, sy + 5, { align: 'center' });
-    doc.text('(Ký, ghi rõ họ tên)', c2, sy + 5, { align: 'center' });
+  const fontSize: ExportFontSize = options?.fontSize ?? 13;
+  const attendanceOpts: ExportOptions = {
+    orientation: options?.attendanceOrientation ?? 'landscape',
+    fontSize,
+  };
+  const sheetOpts: ExportOptions = {
+    orientation: options?.sheetOrientation ?? 'portrait',
+    fontSize,
+  };
+
+  const slug = sanitizeFileName(exam.name) || 'Ky_thi';
+  const zip = new JSZip();
+
+  const includePdf = formatChoice === 'all' || formatChoice === 'pdf';
+  const includeDocx = formatChoice === 'all' || formatChoice === 'docx';
+  const includeXlsx = formatChoice === 'all' || formatChoice === 'xlsx';
+
+  const dirAttendance = zip.folder('01_Danh_sach_du_thi')!;
+  const dirSubmission = zip.folder('02_Phieu_thu_bai')!;
+  const dirGrading = zip.folder('03_Phieu_cham_bai')!;
+
+  let fileCount = 0;
+
+  if (bundleData.attendanceGroups.length > 0) {
+    if (includePdf) {
+      dirAttendance.file(
+        `Danh_sach_du_thi_${slug}.pdf`,
+        await buildAttendanceListPdfBlob(exam, bundleData.attendanceGroups, attendanceOpts)
+      );
+      fileCount += 1;
+    }
+    if (includeDocx) {
+      dirAttendance.file(
+        `Danh_sach_du_thi_${slug}.docx`,
+        await buildAttendanceListDocxBlob(exam, bundleData.attendanceGroups, attendanceOpts)
+      );
+      fileCount += 1;
+    }
+    if (includeXlsx) {
+      dirAttendance.file(
+        `Danh_sach_du_thi_${slug}.xlsx`,
+        await buildAttendanceListExcelBlob(exam, bundleData.attendanceGroups, attendanceOpts)
+      );
+      fileCount += 1;
+    }
+  }
+
+  if (bundleData.submissionGroups.length > 0) {
+    if (includePdf) {
+      dirSubmission.file(
+        `Phieu_thu_bai_${slug}.pdf`,
+        await buildSubmissionSheetsPdfBlob(exam, bundleData.submissionGroups, sheetOpts)
+      );
+      fileCount += 1;
+    }
+    if (includeDocx) {
+      dirSubmission.file(
+        `Phieu_thu_bai_${slug}.docx`,
+        await buildSubmissionSheetsDocxBlob(exam, bundleData.submissionGroups, sheetOpts)
+      );
+      fileCount += 1;
+    }
+    if (includeXlsx) {
+      dirSubmission.file(
+        `Phieu_thu_bai_${slug}.xlsx`,
+        await buildSubmissionSheetsExcelBlob(exam, bundleData.submissionGroups, sheetOpts)
+      );
+      fileCount += 1;
+    }
+  }
+
+  if (bundleData.gradingGroups.length > 0) {
+    if (includePdf) {
+      dirGrading.file(
+        `Phieu_cham_bai_${slug}.pdf`,
+        await buildGradingSheetsPdfBlob(exam, bundleData.gradingGroups, sheetOpts)
+      );
+      fileCount += 1;
+    }
+    if (includeDocx) {
+      dirGrading.file(
+        `Phieu_cham_bai_${slug}.docx`,
+        await buildGradingSheetsDocxBlob(exam, bundleData.gradingGroups, sheetOpts)
+      );
+      fileCount += 1;
+    }
+    if (includeXlsx) {
+      dirGrading.file(
+        `Phieu_cham_bai_${slug}.xlsx`,
+        await buildGradingSheetsExcelBlob(exam, bundleData.gradingGroups, sheetOpts)
+      );
+      fileCount += 1;
+    }
+  }
+
+  if (includeMinutes) {
+    const dirMinutes = zip.folder('04_Bo_bien_ban_thi')!;
+    const contexts = collectDefaultMinutesContexts(exam);
+    const allTemplateIds = EXAM_MINUTES_TEMPLATES.map((t) => t.id);
+    if (includePdf) {
+      dirMinutes.file(
+        `Bo_bien_ban_thi_${slug}.pdf`,
+        await buildExamMinutesPdfBlob(contexts, allTemplateIds, fontSize)
+      );
+      fileCount += 1;
+    }
+    if (includeDocx) {
+      dirMinutes.file(
+        `Bo_bien_ban_thi_${slug}.docx`,
+        await buildExamMinutesDocxBlob(contexts, allTemplateIds, fontSize)
+      );
+      fileCount += 1;
+    }
+    if (includeXlsx) {
+      dirMinutes.file(
+        `Bo_bien_ban_thi_${slug}.xlsx`,
+        await buildExamMinutesExcelBlob(contexts, allTemplateIds, fontSize)
+      );
+      fileCount += 1;
+    }
+  }
+
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
   });
 
-  saveAs(doc.output('blob'), `Phieu_cham_bai_${sanitizeFileName(exam.name)}.pdf`);
+  const filename = `Ho_so_thi_${slug}.zip`;
+  return { blob, filename, fileCount, bundleData };
+}
+
+export async function exportExamFormsArchiveZip(
+  exam: Exam,
+  students: Student[],
+  formatChoice: ArchiveFormatChoice = 'all',
+  options?: {
+    attendanceOrientation?: PaperOrientation;
+    sheetOrientation?: PaperOrientation;
+    fontSize?: ExportFontSize;
+    includeMinutes?: boolean;
+  }
+): Promise<{
+  filename: string;
+  fileCount: number;
+  bundleData: ExamFormsBundleData;
+}> {
+  const result = await buildExamFormsArchiveZipBlob(exam, students, formatChoice, options);
+  saveAs(result.blob, result.filename);
+  return {
+    filename: result.filename,
+    fileCount: result.fileCount,
+    bundleData: result.bundleData,
+  };
 }

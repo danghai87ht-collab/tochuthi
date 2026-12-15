@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type {
   Exam,
   ExamScheduleItem,
@@ -22,6 +22,7 @@ import {
   exportGradingSheetsDocx,
   exportGradingSheetsExcel,
   exportGradingSheetsPdf,
+  getPrintFitStyles,
   type GradingExportGroup,
 } from '../utils/exporters';
 import { ExportToolbar } from './ExportToolbar';
@@ -461,6 +462,12 @@ export function GradingSheetPage({
                 style={{
                   maxWidth: exportOptions.orientation === 'landscape' ? '1060px' : '820px',
                   fontSize: `${exportOptions.fontSize}pt`,
+                  ...(getPrintFitStyles(
+                    sorted.length,
+                    exportOptions.orientation,
+                    exportOptions.fontSize,
+                    'grading'
+                  ) as CSSProperties),
                 }}
               >
                 {/* 2-column formal header matching Phiếu thu bài */}

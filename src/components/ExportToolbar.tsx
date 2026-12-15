@@ -23,7 +23,9 @@ export function ExportToolbar({
   busyFormat = null,
 }: ExportToolbarProps) {
   return (
-    <div className="no-print flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3">
+    <>
+      <style media="print">{`@page { size: A4 ${options.orientation}; margin: 8mm; }`}</style>
+      <div className="no-print flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3">
       <div className="flex flex-wrap items-center gap-4">
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-slate-600 whitespace-nowrap">Khổ giấy A4:</span>
@@ -110,5 +112,6 @@ export function ExportToolbar({
         </button>
       </div>
     </div>
+    </>
   );
 }

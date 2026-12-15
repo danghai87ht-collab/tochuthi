@@ -89,7 +89,7 @@ export async function parseStudentFile(file: File): Promise<ParsedSpreadsheet> {
   if (ext === 'csv') {
     const buffer = await file.arrayBuffer();
     const decoder = new TextDecoder('utf-8');
-    const text = decoder.decode(buffer);
+    const text = decoder.decode(buffer).replace(/^\uFEFF/, '');
     workbook = XLSX.read(text, { type: 'string', raw: true });
   } else {
     const buffer = await file.arrayBuffer();

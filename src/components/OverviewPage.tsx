@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Circle, Plus } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Circle, FolderArchive, Plus } from 'lucide-react';
 import type { Exam, ExamSite, FormRecord, NavSection, Student } from '../types/exam';
 import { formatDateVN } from '../utils/examAlgorithms';
 import {
@@ -21,6 +21,7 @@ interface OverviewPageProps {
   onSelectExam: (examId: string) => void;
   onNavigate: (section: NavSection) => void;
   onOpenNewExam: () => void;
+  onOpenBundleExport: () => void;
 }
 
 function countExamRooms(exam: Exam): number {
@@ -42,6 +43,7 @@ export function OverviewPage({
   onSelectExam,
   onNavigate,
   onOpenNewExam,
+  onOpenBundleExport,
 }: OverviewPageProps) {
   const [filterSubjectId, setFilterSubjectId] = useState<string>('ALL');
   const [filterDate, setFilterDate] = useState<string>('ALL');
@@ -362,14 +364,24 @@ export function OverviewPage({
               Tạo kỳ thi mới
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={() => onNavigate('exams')}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              Quản lý kỳ thi
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenBundleExport}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-950 whitespace-nowrap shrink-0"
+              >
+                <FolderArchive className="h-3.5 w-3.5" />
+                Xuất trọn bộ hồ sơ nén
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('exams')}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                Quản lý kỳ thi
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           )}
         </div>
 

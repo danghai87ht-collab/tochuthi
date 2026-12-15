@@ -157,7 +157,11 @@ export interface GradingSheet {
   updatedAt: string;
 }
 
-export type FormRecordType = 'attendance_list' | 'submission_sheet' | 'grading_sheet';
+export type FormRecordType =
+  | 'attendance_list'
+  | 'submission_sheet'
+  | 'grading_sheet'
+  | 'exam_minutes';
 
 export interface FormRecord {
   id: string;
@@ -176,7 +180,8 @@ export type NavSection =
   | 'rooms'
   | 'attendance'
   | 'submission'
-  | 'grading';
+  | 'grading'
+  | 'minutes';
 
 export type PaperOrientation = 'portrait' | 'landscape';
 export type ExportFontSize = 13 | 14;

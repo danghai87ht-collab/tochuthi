@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type {
   Exam,
   ExamRoom,
@@ -23,6 +23,7 @@ import {
   exportSubmissionSheetsDocx,
   exportSubmissionSheetsExcel,
   exportSubmissionSheetsPdf,
+  getPrintFitStyles,
   type SubmissionExportGroup,
 } from '../utils/exporters';
 import { ExportToolbar } from './ExportToolbar';
@@ -415,6 +416,12 @@ export function SubmissionSheetPage({
                 style={{
                   maxWidth: exportOptions.orientation === 'landscape' ? '1060px' : '820px',
                   fontSize: `${exportOptions.fontSize}pt`,
+                  ...(getPrintFitStyles(
+                    sorted.length,
+                    exportOptions.orientation,
+                    exportOptions.fontSize,
+                    'submission'
+                  ) as CSSProperties),
                 }}
               >
                 {/* 2-column formal header (no borders) */}

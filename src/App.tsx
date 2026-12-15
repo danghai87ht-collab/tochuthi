@@ -7,9 +7,11 @@ import {
   DatabaseBackup,
   DoorOpen,
   FileCheck2,
+  FolderArchive,
   Hash,
   LayoutDashboard,
   Menu,
+  ScrollText,
   Upload,
   Users,
   X,
@@ -57,7 +59,9 @@ import { RoomsPage } from './components/RoomsPage';
 import { AttendanceListPage } from './components/AttendanceListPage';
 import { SubmissionSheetPage } from './components/SubmissionSheetPage';
 import { GradingSheetPage } from './components/GradingSheetPage';
+import { ExamMinutesPage } from './components/ExamMinutesPage';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { BundleExportModal } from './components/BundleExportModal';
 
 const ACTIVE_EXAM_KEY = 'ba_vi_active_exam_id';
 
@@ -70,6 +74,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ cl
   { id: 'attendance', label: 'Danh sách dự thi', icon: ClipboardList },
   { id: 'submission', label: 'Phiếu thu bài', icon: FileCheck2 },
   { id: 'grading', label: 'Phiếu chấm bài', icon: Award },
+  { id: 'minutes', label: 'Bộ biên bản thi', icon: ScrollText },
 ];
 
 export default function App() {
@@ -84,6 +89,7 @@ export default function App() {
   const [submissionSheets, setSubmissionSheets] = useState<SubmissionSheet[]>([]);
   const [gradingSheets, setGradingSheets] = useState<GradingSheet[]>([]);
   const [openCreateExamModal, setOpenCreateExamModal] = useState(false);
+  const [bundleModalOpen, setBundleModalOpen] = useState(false);
 
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const [pendingRestorePayload, setPendingRestorePayload] = useState<BackupPayload | null>(null);
@@ -545,6 +551,16 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {activeExam && (
+              <button
+                type="button"
+                onClick={() => setBundleModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <FolderArchive className="h-3.5 w-3.5 text-blue-900" />
+                Xuất hồ sơ nén
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -604,6 +620,7 @@ export default function App() {
                     setNav('exams');
                     setOpenCreateExamModal(true);
                   }}
+                  onOpenBundleExport={() => setBundleModalOpen(true)}
                 />
               )}
 
@@ -676,6 +693,13 @@ export default function App() {
                   onRecordForm={handleRecordForm}
                 />
               )}
+
+              {nav === 'minutes' && (
+                <ExamMinutesPage
+                  exam={activeExam}
+                  onRecordForm={handleRecordForm}
+                />
+              )}
             </>
           )}
         </main>
@@ -692,6 +716,16 @@ export default function App() {
         cancelLabel="Hủy bỏ"
         onCancel={() => setPendingRestorePayload(null)}
         onConfirm={() => handleConfirmRestore('merge')}
+      />
+
+      {/* Full Exam Bundle Export Modal */}
+      <BundleExportModal
+        open={bundleModalOpen}
+        exam={activeExam}
+        students={activeExamStudents}
+        onClose={() => setBundleModalOpen(false)}
+        onRecordForm={handleRecordForm}
+        onNotify={showNotice}
       />
     </div>
   );
