@@ -10,9 +10,17 @@ import type {
   SubjectSiteRoomPlan,
 } from '../types/exam';
 
-export const SITE_MAIN = 'ĐIỂM TRƯỜNG CHÍNH' as const;
+export const SITE_MAIN = 'ĐIỂM TRƯỜNG CHÍNH - HỢP NHẤT' as const;
 export const SITE_YEN_SON = 'PHÂN HIỆU YÊN SƠN' as const;
+export const LEGACY_SITE_MAIN = 'ĐIỂM TRƯỜNG CHÍNH' as const;
 export const ALL_SITES: ExamSite[] = [SITE_MAIN, SITE_YEN_SON];
+
+export function normalizeSiteValue(raw?: string): ExamSite | '' {
+  if (!raw) return '';
+  if (raw === LEGACY_SITE_MAIN || raw === SITE_MAIN) return SITE_MAIN;
+  if (raw === SITE_YEN_SON) return SITE_YEN_SON;
+  return raw as ExamSite;
+}
 
 export const PRIMARY_SUBJECTS: string[] = [
   'Toán',
@@ -68,9 +76,13 @@ export function parseSiteValue(raw: string): ExamSite | 'INVALID' | '' {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd')
-    .replace(/\s+/g, ' ');
+    .replace(/[-–—]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
   if (
+    norm === 'diem truong chinh hop nhat' ||
+    norm === 'truong chinh hop nhat' ||
     norm === 'diem truong chinh' ||
     norm === 'truong chinh' ||
     norm === 'diem chinh' ||
@@ -135,12 +147,21 @@ export function normalizeExam(raw: Exam): Exam {
   const siteMode: ExamSiteMode = raw.siteMode ?? 'BOTH';
   const defaultSites = getSitesForMode(siteMode);
 
-  const subjects: ExamScheduleItem[] =
+  const rawSubjects =
     raw.subjects && raw.subjects.length > 0
-      ? raw.subjects.map((sub) => ({
-          ...sub,
-          sites: sub.sites && sub.sites.length > 0 ? sub.sites : defaultSites,
-        }))
+      ? raw.subjects.map((sub) => {
+          const normalizedSites = Array.from(
+            new Set(
+              (sub.sites || []).map((s) =>
+                (s as string) === LEGACY_SITE_MAIN ? SITE_MAIN : s
+              )
+            )
+          ) as ExamSite[];
+          return {
+            ...sub,
+            sites: normalizedSites.length > 0 ? normalizedSites : defaultSites,
+          };
+        })
       : [
           {
             id: `${raw.id}_sched_1`,
@@ -159,17 +180,39 @@ export function normalizeExam(raw: Exam): Exam {
           },
         ];
 
-  const sbdBySite: Record<ExamSite, SbdConfig> = raw.sbdBySite
+  const subjects = rawSubjects;
+
+  const rawSbdBySite = raw.sbdBySite as Record<string, SbdConfig> | undefined;
+  const legacyMainSbd = rawSbdBySite?.[LEGACY_SITE_MAIN];
+  const sbdBySite: Record<ExamSite, SbdConfig> = rawSbdBySite
     ? {
-        [SITE_MAIN]: raw.sbdBySite[SITE_MAIN] ?? defaultSbdForSite(SITE_MAIN, raw.sbdConfig),
-        [SITE_YEN_SON]: raw.sbdBySite[SITE_YEN_SON] ?? defaultSbdForSite(SITE_YEN_SON, raw.sbdConfig),
+        [SITE_MAIN]:
+          rawSbdBySite[SITE_MAIN] ??
+          legacyMainSbd ??
+          defaultSbdForSite(SITE_MAIN, raw.sbdConfig),
+        [SITE_YEN_SON]:
+          rawSbdBySite[SITE_YEN_SON] ?? defaultSbdForSite(SITE_YEN_SON, raw.sbdConfig),
       }
     : {
         [SITE_MAIN]: defaultSbdForSite(SITE_MAIN, raw.sbdConfig),
         [SITE_YEN_SON]: defaultSbdForSite(SITE_YEN_SON),
       };
 
-  const roomPlans: Record<string, SubjectSiteRoomPlan> = { ...(raw.roomPlans ?? {}) };
+  const roomPlans: Record<string, SubjectSiteRoomPlan> = {};
+  for (const [key, plan] of Object.entries(raw.roomPlans ?? {})) {
+    const normalizedSite = normalizeSiteValue(plan.site) || SITE_MAIN;
+    const normalizedKey =
+      (plan.site as string) === LEGACY_SITE_MAIN || key.endsWith(`__${LEGACY_SITE_MAIN}`)
+        ? `${plan.scheduleId}__${SITE_MAIN}`
+        : key;
+    if (!roomPlans[normalizedKey] || (plan.site as string) === SITE_MAIN) {
+      roomPlans[normalizedKey] = {
+        ...plan,
+        id: normalizedKey,
+        site: normalizedSite,
+      };
+    }
+  }
 
   // Legacy migration: if old exam had rooms without roomPlans, map into first schedule & MAIN site
   if (Object.keys(roomPlans).length === 0 && raw.roomConfig?.rooms?.length > 0 && subjects[0]) {
@@ -189,8 +232,14 @@ export function normalizeExam(raw: Exam): Exam {
     };
   }
 
+  const normalizedLocation =
+    raw.location && raw.location.includes(LEGACY_SITE_MAIN) && !raw.location.includes(SITE_MAIN)
+      ? raw.location.replace(LEGACY_SITE_MAIN, SITE_MAIN)
+      : raw.location;
+
   return {
     ...raw,
+    location: normalizedLocation,
     organizationMode: raw.organizationMode ?? (subjects.length > 1 ? 'school_wide' : 'single'),
     siteMode,
     subjects,

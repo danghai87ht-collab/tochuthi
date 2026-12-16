@@ -657,7 +657,7 @@ export function ExamsPage({
                       className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-800 focus:outline-none"
                     >
                       <option value="BOTH">Tổ chức đồng thời tại cả hai điểm thi</option>
-                      <option value="MAIN_ONLY">Chỉ tổ chức tại ĐIỂM TRƯỜNG CHÍNH</option>
+                      <option value="MAIN_ONLY">Chỉ tổ chức tại {SITE_MAIN}</option>
                       <option value="YEN_SON_ONLY">Chỉ tổ chức tại PHÂN HIỆU YÊN SƠN</option>
                     </select>
                   </div>
@@ -905,7 +905,7 @@ export function ExamsPage({
                                     onChange={() => toggleScheduleSite(sub.id, site)}
                                     className="h-3.5 w-3.5 rounded border-slate-300"
                                   />
-                                  <span>{site === SITE_MAIN ? 'Trường chính' : 'Yên Sơn'}</span>
+                                  <span>{site === SITE_MAIN ? 'Trường chính - Hợp nhất' : 'Yên Sơn'}</span>
                                 </label>
                               ))}
                             </div>

@@ -10,7 +10,7 @@ import type {
   SubmissionSheet,
   SubmissionSheetEntry,
 } from '../types/exam';
-import { extractBirthYear, formatDateVN, sortStudentsBySbd } from '../utils/examAlgorithms';
+import { formatDateVN, sortStudentsBySbd } from '../utils/examAlgorithms';
 import {
   ALL_SITES,
   getPlanKey,
@@ -368,7 +368,7 @@ export function SubmissionSheetPage({
             <strong className="font-mono-num text-slate-900">{exportGroups.length}</strong> phiếu
             thu bài theo mẫu chuẩn (hệ thống tự điền đầy đủ phần đầu mục và cột{' '}
             <strong>Số báo danh</strong>, <strong>Họ và tên học sinh</strong>,{' '}
-            <strong>Năm sinh</strong>; các phần còn lại để trống).
+            <strong>Ngày, tháng, năm sinh</strong>; các phần còn lại để trống).
           </span>
         </div>
       </div>
@@ -485,7 +485,7 @@ export function SubmissionSheetPage({
                       <th className="w-11 px-1.5 py-2">STT</th>
                       <th className="w-24 px-1.5 py-2">Số báo danh</th>
                       <th className="px-2.5 py-2">Họ và tên học sinh</th>
-                      <th className="w-20 px-1.5 py-2">Năm sinh</th>
+                      <th className="w-28 px-1.5 py-2">Ngày, tháng, năm sinh</th>
                       <th className="w-24 px-1.5 py-2">Số tờ/ Mã đề</th>
                       <th className="w-28 px-1.5 py-2">Ký nộp bài</th>
                       <th className="w-24 px-1.5 py-2">Ghi chú</th>
@@ -497,7 +497,7 @@ export function SubmissionSheetPage({
                         <td className="px-1.5 py-1.5 text-center">{idx + 1}</td>
                         <td className="px-1.5 py-1.5 text-center">{stu.sbd || ''}</td>
                         <td className="px-2.5 py-1.5 text-left">{stu.fullName}</td>
-                        <td className="px-1.5 py-1.5 text-center">{extractBirthYear(stu.dob)}</td>
+                        <td className="px-1.5 py-1.5 text-center">{formatDateVN(stu.dob)}</td>
                         <td className="px-1.5 py-1.5"></td>
                         <td className="px-1.5 py-1.5"></td>
                         <td className="px-1.5 py-1.5"></td>

@@ -2,7 +2,7 @@ export type EducationLevel = 'Tiểu học' | 'THCS' | 'Cả hai';
 export type ExamSession = 'Sáng' | 'Chiều' | 'Tối' | 'Buổi sáng' | 'Buổi chiều' | 'Buổi tối';
 export type ExamStatus = 'Đang chuẩn bị' | 'Đang thực hiện' | 'Đã hoàn thành';
 
-export type ExamSite = 'ĐIỂM TRƯỜNG CHÍNH' | 'PHÂN HIỆU YÊN SƠN';
+export type ExamSite = 'ĐIỂM TRƯỜNG CHÍNH - HỢP NHẤT' | 'PHÂN HIỆU YÊN SƠN';
 export type ExamSiteMode = 'MAIN_ONLY' | 'YEN_SON_ONLY' | 'BOTH';
 export type ExamOrganizationMode = 'school_wide' | 'single';
 

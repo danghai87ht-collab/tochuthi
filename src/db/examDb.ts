@@ -9,7 +9,7 @@ import type {
   Student,
   SubmissionSheet,
 } from '../types/exam';
-import { normalizeExam } from '../utils/examDefaults';
+import { normalizeExam, normalizeSiteValue, SITE_MAIN, SITE_YEN_SON } from '../utils/examDefaults';
 
 interface BaViExamDB extends DBSchema {
   exams: {
@@ -130,13 +130,13 @@ export async function duplicateExam(sourceExam: Exam, copyStudents = true): Prom
 
   const normalizedSource = normalizeExam(sourceExam);
   const resetSbdBySite: Record<ExamSite, SbdConfig> = {
-    'ĐIỂM TRƯỜNG CHÍNH': {
-      ...normalizedSource.sbdBySite!['ĐIỂM TRƯỜNG CHÍNH'],
+    [SITE_MAIN]: {
+      ...normalizedSource.sbdBySite![SITE_MAIN],
       confirmed: false,
       confirmedAt: undefined,
     },
-    'PHÂN HIỆU YÊN SƠN': {
-      ...normalizedSource.sbdBySite!['PHÂN HIỆU YÊN SƠN'],
+    [SITE_YEN_SON]: {
+      ...normalizedSource.sbdBySite![SITE_YEN_SON],
       confirmed: false,
       confirmedAt: undefined,
     },
@@ -191,13 +191,16 @@ export async function duplicateExam(sourceExam: Exam, copyStudents = true): Prom
 // Students CRUD
 export async function getAllStudents(): Promise<Student[]> {
   const db = await getDb();
-  return db.getAll('students');
+  const list = await db.getAll('students');
+  return list.map((s) => ({ ...s, site: normalizeSiteValue(s.site) }));
 }
 
 export async function getStudentsByExam(examId: string): Promise<Student[]> {
   const db = await getDb();
   const list = await db.getAllFromIndex('students', 'by_exam', examId);
-  return list.sort((a, b) => a.originalOrder - b.originalOrder);
+  return list
+    .map((s) => ({ ...s, site: normalizeSiteValue(s.site) }))
+    .sort((a, b) => a.originalOrder - b.originalOrder);
 }
 
 export async function saveStudent(student: Student): Promise<void> {
@@ -240,7 +243,11 @@ export async function getAllSubmissionSheets(): Promise<SubmissionSheet[]> {
 
 export async function getSubmissionSheetsByExam(examId: string): Promise<SubmissionSheet[]> {
   const db = await getDb();
-  return db.getAllFromIndex('submissionSheets', 'by_exam', examId);
+  const list = await db.getAllFromIndex('submissionSheets', 'by_exam', examId);
+  return list.map((s) => ({
+    ...s,
+    site: s.site ? (normalizeSiteValue(s.site) as ExamSite) : s.site,
+  }));
 }
 
 export async function saveSubmissionSheet(sheet: SubmissionSheet): Promise<void> {
@@ -256,7 +263,11 @@ export async function getAllGradingSheets(): Promise<GradingSheet[]> {
 
 export async function getGradingSheetsByExam(examId: string): Promise<GradingSheet[]> {
   const db = await getDb();
-  return db.getAllFromIndex('gradingSheets', 'by_exam', examId);
+  const list = await db.getAllFromIndex('gradingSheets', 'by_exam', examId);
+  return list.map((s) => ({
+    ...s,
+    site: s.site && s.site !== 'ALL' ? (normalizeSiteValue(s.site) as ExamSite) : s.site,
+  }));
 }
 
 export async function saveGradingSheet(sheet: GradingSheet): Promise<void> {

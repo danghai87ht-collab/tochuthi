@@ -32,7 +32,7 @@ import type {
   SubmissionSheet,
   SubmissionSheetEntry,
 } from '../types/exam';
-import { extractBirthYear, formatDateVN, sortStudentsBySbd } from './examAlgorithms';
+import { formatDateVN, sortStudentsBySbd } from './examAlgorithms';
 import {
   ALL_SITES,
   getPlanKey,
@@ -1233,7 +1233,7 @@ export async function exportAttendanceListPdf(
 }
 
 // ============================================================================
-// 2. PHIẾU THU BÀI (Tự căn 1 trang A4 - Chỉ điền SBD, Họ tên, Năm sinh)
+// 2. PHIẾU THU BÀI (Tự căn 1 trang A4 - Chỉ điền SBD, Họ tên, Ngày, tháng, năm sinh)
 // ============================================================================
 
 export interface SubmissionExportGroup {
@@ -1256,7 +1256,7 @@ export async function buildSubmissionSheetsDocxBlob(
     throw new Error('Không có phiếu thu bài để xuất tệp Word.');
   }
   const basePt = options.fontSize;
-  const weights = [0.06, 0.12, 0.34, 0.1, 0.11, 0.15, 0.12];
+  const weights = [0.06, 0.12, 0.29, 0.15, 0.11, 0.15, 0.12];
 
   const sections = groups.map((group) => {
     const sorted = sortStudentsBySbd(group.students);
@@ -1267,7 +1267,7 @@ export async function buildSubmissionSheetsDocxBlob(
       String(idx + 1),
       s.sbd || '',
       s.fullName,
-      extractBirthYear(s.dob),
+      formatDateVN(s.dob),
       '',
       '',
       '',
@@ -1282,7 +1282,7 @@ export async function buildSubmissionSheetsDocxBlob(
           'STT',
           'Số báo danh',
           'Họ và tên học sinh',
-          'Năm sinh',
+          'Ngày, tháng, năm sinh',
           'Số tờ/ Mã đề',
           'Ký nộp bài',
           'Ghi chú',
@@ -1329,7 +1329,7 @@ export async function buildSubmissionSheetsDocxBlob(
           padH: fit.cellPadH,
           lineSpacingDxa: fit.lineSpacingDxa,
         }),
-        makeDocxCell('Năm sinh', colWidths[3], fit.bodyPt, {
+        makeDocxCell('Ngày, tháng, năm sinh', colWidths[3], fit.bodyPt, {
           bold: true,
           align: AlignmentType.CENTER,
           padV: fit.cellPadV,
@@ -1382,7 +1382,7 @@ export async function buildSubmissionSheetsDocxBlob(
             padH: fit.cellPadH,
             lineSpacingDxa: fit.lineSpacingDxa,
           }),
-          makeDocxCell(extractBirthYear(s.dob), colWidths[3], fit.bodyPt, {
+          makeDocxCell(formatDateVN(s.dob), colWidths[3], fit.bodyPt, {
             align: AlignmentType.CENTER,
             padV: fit.cellPadV,
             padH: fit.cellPadH,
@@ -1649,8 +1649,8 @@ export async function buildSubmissionSheetsExcelBlob(
     ws.columns = [
       { width: 6 },
       { width: 14 },
-      { width: 32 },
-      { width: 10 },
+      { width: 30 },
+      { width: 18 },
       { width: 12 },
       { width: 16 },
       { width: 14 },
@@ -1716,7 +1716,7 @@ export async function buildSubmissionSheetsExcelBlob(
       'STT',
       'Số báo danh',
       'Họ và tên học sinh',
-      'Năm sinh',
+      'Ngày, tháng, năm sinh',
       'Số tờ/ Mã đề',
       'Ký nộp bài',
       'Ghi chú',
@@ -1738,7 +1738,7 @@ export async function buildSubmissionSheetsExcelBlob(
         idx + 1,
         s.sbd || '',
         s.fullName,
-        extractBirthYear(s.dob),
+        formatDateVN(s.dob),
         '',
         '',
         '',
@@ -1948,7 +1948,7 @@ export async function buildSubmissionSheetsPdfBlob(
             'STT',
             'Số báo danh',
             'Họ và tên học sinh',
-            'Năm sinh',
+            'Ngày, tháng, năm sinh',
             'Số tờ/ Mã đề',
             'Ký nộp bài',
             'Ghi chú',
@@ -1958,7 +1958,7 @@ export async function buildSubmissionSheetsPdfBlob(
           String(idx + 1),
           s.sbd || '',
           s.fullName,
-          extractBirthYear(s.dob),
+          formatDateVN(s.dob),
           '',
           '',
           '',
@@ -1982,8 +1982,8 @@ export async function buildSubmissionSheetsPdfBlob(
         columnStyles: {
           0: { cellWidth: contentW * 0.06, halign: 'center' },
           1: { cellWidth: contentW * 0.12, halign: 'center' },
-          2: { cellWidth: contentW * 0.34, halign: 'left' },
-          3: { cellWidth: contentW * 0.1, halign: 'center' },
+          2: { cellWidth: contentW * 0.29, halign: 'left' },
+          3: { cellWidth: contentW * 0.15, halign: 'center' },
           4: { cellWidth: contentW * 0.11, halign: 'center' },
           5: { cellWidth: contentW * 0.15, halign: 'center' },
           6: { cellWidth: contentW * 0.12, halign: 'center' },

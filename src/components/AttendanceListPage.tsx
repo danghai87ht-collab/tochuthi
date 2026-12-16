@@ -98,7 +98,7 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
           for (const room of plan.rooms) {
             if (!seen.has(room.id)) {
               seen.add(room.id);
-              const shortSite = site === SITE_MAIN ? 'Trường chính' : 'Yên Sơn';
+              const shortSite = site === SITE_MAIN ? 'Trường chính - Hợp nhất' : 'Yên Sơn';
               list.push({
                 key: room.id,
                 label: `${room.name} (${sub.subjectName} - ${shortSite})`,

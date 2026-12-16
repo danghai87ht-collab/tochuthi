@@ -456,7 +456,7 @@ export function OverviewPage({
                   const isActive = activeExam?.id === exam.id;
                   const sitesLabel =
                     norm.siteMode === 'MAIN_ONLY'
-                      ? 'Điểm trường chính'
+                      ? 'Điểm trường chính - Hợp nhất'
                       : norm.siteMode === 'YEN_SON_ONLY'
                       ? 'Phân hiệu Yên Sơn'
                       : 'Cả hai điểm thi';

@@ -466,7 +466,7 @@ export function RoomsPage({ exam, students, onSaveRoomPlan }: RoomsPageProps) {
               const pKey = getPlanKey(sub.id, site);
               const plan = normalizedExam.roomPlans?.[pKey];
               const isCurrent = sub.id === selectedSchedule?.id && site === selectedSite;
-              const shortSite = site === SITE_MAIN ? 'Trường chính' : 'Yên Sơn';
+              const shortSite = site === SITE_MAIN ? 'Trường chính - Hợp nhất' : 'Yên Sơn';
               return (
                 <button
                   key={pKey}

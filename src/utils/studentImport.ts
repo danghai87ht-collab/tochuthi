@@ -370,7 +370,7 @@ export async function downloadSampleStudentExcel(rowCount = 12): Promise<void> {
   const firstMale = ['An', 'Bình', 'Cường', 'Dũng', 'Đạt', 'Hải', 'Huy', 'Khang', 'Khôi', 'Long', 'Nam', 'Phong', 'Quân', 'Sơn', 'Thành', 'Trung', 'Tú', 'Vinh'];
   const firstFemale = ['Anh', 'Chi', 'Dung', 'Hà', 'Hân', 'Hiền', 'Hoa', 'Hương', 'Lan', 'Linh', 'Mai', 'My', 'Nga', 'Ngân', 'Ngọc', 'Nhi', 'Phương', 'Quỳnh', 'Thảo', 'Trang', 'Vy', 'Yến'];
 
-  // Distribute ~2/3 ĐIỂM TRƯỜNG CHÍNH and ~1/3 PHÂN HIỆU YÊN SƠN (for 120 -> 80 & 40)
+  // Distribute ~2/3 ĐIỂM TRƯỜNG CHÍNH - HỢP NHẤT and ~1/3 PHÂN HIỆU YÊN SƠN (for 120 -> 80 & 40)
   const mainTarget = Math.round((rowCount * 2) / 3);
 
   for (let i = 1; i <= rowCount; i++) {
