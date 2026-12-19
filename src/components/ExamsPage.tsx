@@ -28,6 +28,7 @@ import {
   computeEndTime,
   defaultSbdForSite,
   detectScheduleRoomConflicts,
+  formatScheduleSubjectLabel,
   getPresetSubjectsForLevel,
   getSitesForMode,
   normalizeExam,
@@ -97,7 +98,7 @@ function getDefaultForm(): ExamFormState {
     expectedCandidates: 120,
     notes: '',
     status: 'Đang thực hiện',
-    subjects: [createScheduleItem('Toán', 'Cả hai', 'Tất cả khối lớp', ALL_SITES, today)],
+    subjects: [createScheduleItem('Toán', 'Tiểu học', 'Tất cả', ALL_SITES, today)],
   };
 }
 
@@ -119,6 +120,7 @@ export function ExamsPage({
   const [deleteTarget, setDeleteTarget] = useState<Exam | null>(null);
   const [form, setForm] = useState<ExamFormState>(getDefaultForm);
   const [customSubjectInput, setCustomSubjectInput] = useState('');
+  const [customSubjectLevel, setCustomSubjectLevel] = useState<'Tiểu học' | 'THCS'>('Tiểu học');
   const [formError, setFormError] = useState('');
 
   useEffect(() => {
@@ -198,27 +200,44 @@ export function ExamsPage({
     return detectScheduleRoomConflicts(mockExam);
   }, [form, editingExam]);
 
-  const togglePresetSubject = (subjectName: string) => {
-    const exists = form.subjects.some(
-      (s) => s.subjectName.toLowerCase() === subjectName.toLowerCase()
+  const isPresetSubjectSelected = (subjectName: string, targetLevel: 'Tiểu học' | 'THCS') => {
+    if (form.level !== 'Cả hai') {
+      return form.subjects.some((s) => s.subjectName.toLowerCase() === subjectName.toLowerCase());
+    }
+    return form.subjects.some(
+      (s) =>
+        s.subjectName.toLowerCase() === subjectName.toLowerCase() &&
+        s.level === targetLevel
     );
+  };
+
+  const togglePresetSubject = (subjectName: string, targetLevel: 'Tiểu học' | 'THCS') => {
+    const isBothMode = form.level === 'Cả hai';
+    const effectiveLevel: EducationLevel = isBothMode ? targetLevel : form.level;
+    const matchesTarget = (s: ExamScheduleItem) =>
+      s.subjectName.toLowerCase() === subjectName.toLowerCase() &&
+      (!isBothMode || s.level === targetLevel);
+
+    const exists = form.subjects.some(matchesTarget);
     if (exists) {
       if (form.subjects.length === 1) return; // keep at least 1
       setForm({
         ...form,
-        subjects: form.subjects.filter(
-          (s) => s.subjectName.toLowerCase() !== subjectName.toLowerCase()
-        ),
+        subjects: form.subjects.filter((s) => !matchesTarget(s)),
       });
     } else {
       const lastDate =
         form.subjects[form.subjects.length - 1]?.examDate ||
         new Date().toISOString().slice(0, 10);
+      const defaultGrade =
+        isBothMode || form.grade.toLowerCase().includes('tất cả')
+          ? 'Tất cả'
+          : form.grade;
       setForm({
         ...form,
         subjects: [
           ...form.subjects,
-          createScheduleItem(subjectName, form.level, form.grade, availableSites, lastDate),
+          createScheduleItem(subjectName, effectiveLevel, defaultGrade, availableSites, lastDate),
         ],
       });
     }
@@ -227,17 +246,30 @@ export function ExamsPage({
   const handleAddCustomSubject = () => {
     const name = customSubjectInput.trim();
     if (!name) return;
-    if (form.subjects.some((s) => s.subjectName.toLowerCase() === name.toLowerCase())) {
+    const isBothMode = form.level === 'Cả hai';
+    const targetLevel: EducationLevel = isBothMode ? customSubjectLevel : form.level;
+
+    if (
+      form.subjects.some(
+        (s) =>
+          s.subjectName.toLowerCase() === name.toLowerCase() &&
+          (!isBothMode || s.level === targetLevel)
+      )
+    ) {
       setCustomSubjectInput('');
       return;
     }
     const lastDate =
       form.subjects[form.subjects.length - 1]?.examDate || new Date().toISOString().slice(0, 10);
+    const defaultGrade =
+      isBothMode || form.grade.toLowerCase().includes('tất cả')
+        ? 'Tất cả'
+        : form.grade;
     setForm({
       ...form,
       subjects: [
         ...form.subjects,
-        createScheduleItem(name, form.level, form.grade, availableSites, lastDate),
+        createScheduleItem(name, targetLevel, defaultGrade, availableSites, lastDate),
       ],
     });
     setCustomSubjectInput('');
@@ -458,7 +490,7 @@ export function ExamsPage({
                       <td className="px-4 py-3 text-xs text-slate-700">
                         <div className="font-medium text-slate-900">
                           {subjectsList.length} môn:{' '}
-                          {subjectsList.map((s) => s.subjectName).join(', ')}
+                          {subjectsList.map(formatScheduleSubjectLabel).join(', ')}
                         </div>
                         <div className="text-slate-500 font-mono-num">
                           {Array.from(new Set(subjectsList.map((s) => formatDateVN(s.examDate)))).join(' · ')}
@@ -711,17 +743,22 @@ export function ExamsPage({
 
                 {presetPrimary && (
                   <div>
-                    <div className="text-xs font-medium text-slate-700 mb-1.5">Cấp Tiểu học:</div>
+                    <div className="text-xs font-medium text-slate-700 mb-1.5">
+                      Cấp Tiểu học:
+                      {form.level === 'Cả hai' && (
+                        <span className="ml-1.5 font-normal text-slate-500">
+                          (Chọn độc lập với cấp THCS)
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       {PRIMARY_SUBJECTS.map((sub) => {
-                        const selected = form.subjects.some(
-                          (s) => s.subjectName.toLowerCase() === sub.toLowerCase()
-                        );
+                        const selected = isPresetSubjectSelected(sub, 'Tiểu học');
                         return (
                           <button
                             key={`th_${sub}`}
                             type="button"
-                            onClick={() => togglePresetSubject(sub)}
+                            onClick={() => togglePresetSubject(sub, 'Tiểu học')}
                             className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                               selected
                                 ? 'border-blue-900 bg-blue-900 text-white'
@@ -739,17 +776,22 @@ export function ExamsPage({
 
                 {presetSecondary && (
                   <div>
-                    <div className="text-xs font-medium text-slate-700 mb-1.5">Cấp THCS:</div>
+                    <div className="text-xs font-medium text-slate-700 mb-1.5">
+                      Cấp THCS:
+                      {form.level === 'Cả hai' && (
+                        <span className="ml-1.5 font-normal text-slate-500">
+                          (Chọn độc lập với cấp Tiểu học)
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       {SECONDARY_SUBJECTS.map((sub) => {
-                        const selected = form.subjects.some(
-                          (s) => s.subjectName.toLowerCase() === sub.toLowerCase()
-                        );
+                        const selected = isPresetSubjectSelected(sub, 'THCS');
                         return (
                           <button
                             key={`thcs_${sub}`}
                             type="button"
-                            onClick={() => togglePresetSubject(sub)}
+                            onClick={() => togglePresetSubject(sub, 'THCS')}
                             className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                               selected
                                 ? 'border-blue-900 bg-blue-900 text-white'
@@ -774,6 +816,18 @@ export function ExamsPage({
                     placeholder="Nhập tên môn học khác nếu chưa có trong danh sách..."
                     className="w-72 rounded-md border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-800 focus:outline-none"
                   />
+                  {form.level === 'Cả hai' && (
+                    <select
+                      value={customSubjectLevel}
+                      onChange={(e) =>
+                        setCustomSubjectLevel(e.target.value as 'Tiểu học' | 'THCS')
+                      }
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium focus:border-blue-800 focus:outline-none"
+                    >
+                      <option value="Tiểu học">Cấp Tiểu học</option>
+                      <option value="THCS">Cấp THCS</option>
+                    </select>
+                  )}
                   <button
                     type="button"
                     onClick={handleAddCustomSubject}
@@ -813,6 +867,7 @@ export function ExamsPage({
                       <tr>
                         <th className="px-2.5 py-2 text-center">STT</th>
                         <th className="px-2.5 py-2">Môn thi</th>
+                        <th className="px-2.5 py-2">Cấp học</th>
                         <th className="px-2.5 py-2">Khối lớp</th>
                         <th className="px-2.5 py-2">Ngày thi</th>
                         <th className="px-2.5 py-2">Buổi thi</th>
@@ -835,6 +890,21 @@ export function ExamsPage({
                               }
                               className="w-32 rounded border border-slate-300 px-2 py-1 text-xs font-medium"
                             />
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <select
+                              value={sub.level}
+                              onChange={(e) =>
+                                updateScheduleRow(sub.id, {
+                                  level: e.target.value as EducationLevel,
+                                })
+                              }
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium"
+                            >
+                              <option value="Tiểu học">Tiểu học</option>
+                              <option value="THCS">THCS</option>
+                              {sub.level === 'Cả hai' && <option value="Cả hai">Cả hai</option>}
+                            </select>
                           </td>
                           <td className="px-2.5 py-2">
                             <input
@@ -993,7 +1063,7 @@ export function ExamsPage({
                     <tr>
                       <th className="px-3 py-2">STT</th>
                       <th className="px-3 py-2">Môn thi</th>
-                      <th className="px-3 py-2">Khối lớp</th>
+                      <th className="px-3 py-2">Cấp / Khối</th>
                       <th className="px-3 py-2">Ngày &amp; Buổi</th>
                       <th className="px-3 py-2">Giờ</th>
                       <th className="px-3 py-2">Điểm thi</th>
@@ -1004,7 +1074,9 @@ export function ExamsPage({
                       <tr key={s.id}>
                         <td className="px-3 py-2 font-mono-num">{idx + 1}</td>
                         <td className="px-3 py-2 font-medium text-slate-900">{s.subjectName}</td>
-                        <td className="px-3 py-2">{s.grade}</td>
+                        <td className="px-3 py-2">
+                          {s.level} · {s.grade}
+                        </td>
                         <td className="px-3 py-2 font-mono-num">
                           {formatDateVN(s.examDate)} ({normalizeSessionLabel(s.session)})
                         </td>

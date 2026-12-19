@@ -24,6 +24,7 @@ import {
 } from '../utils/examAlgorithms';
 import {
   detectScheduleRoomConflicts,
+  formatScheduleSubjectLabel,
   getPlanKey,
   getStudentsForScheduleAndSite,
   normalizeExam,
@@ -415,7 +416,7 @@ export function RoomsPage({ exam, students, onSaveRoomPlan }: RoomsPageProps) {
             >
               {subjects.map((sub, idx) => (
                 <option key={sub.id} value={sub.id}>
-                  {idx + 1}. {sub.subjectName} — {formatDateVN(sub.examDate)} (
+                  {idx + 1}. {formatScheduleSubjectLabel(sub)} — {formatDateVN(sub.examDate)} (
                   {normalizeSessionLabel(sub.session)}) · Khối {sub.grade}
                 </option>
               ))}
@@ -482,7 +483,7 @@ export function RoomsPage({ exam, students, onSaveRoomPlan }: RoomsPageProps) {
                   }`}
                 >
                   <span>
-                    {sub.subjectName} · {shortSite}
+                    {formatScheduleSubjectLabel(sub)} · {shortSite}
                   </span>{' '}
                   {plan && plan.rooms.length > 0 ? (
                     <span className="font-mono-num text-emerald-700">

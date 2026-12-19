@@ -17,9 +17,14 @@ import ExcelJS from 'exceljs';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { saveAs } from './download';
-import type { Exam, ExamSite, ExportFontSize } from '../types/exam';
+import type { Exam, ExamScheduleItem, ExamSite, ExportFontSize } from '../types/exam';
 import { formatDateVN } from './examAlgorithms';
-import { ALL_SITES, normalizeExam } from './examDefaults';
+import {
+  ALL_SITES,
+  formatScheduleSubjectLabel,
+  normalizeExam,
+  normalizeSessionLabel,
+} from './examDefaults';
 import {
   A4_STD_MARGINS_MM,
   CELL_BORDERS,
@@ -48,7 +53,8 @@ export type ExamMinutesTemplateId =
   | 'M10'
   | 'M11'
   | 'M12'
-  | 'M13';
+  | 'M13'
+  | 'M14';
 
 export interface ExamMinutesTemplateMeta {
   id: ExamMinutesTemplateId;
@@ -143,13 +149,164 @@ export const EXAM_MINUTES_TEMPLATES: ExamMinutesTemplateMeta[] = [
     orientation: 'portrait',
     hasSubject: false,
   },
+  {
+    id: 'M14',
+    code: 'Mẫu M14',
+    title: 'Lịch trống của điểm thi (Hiệu lệnh trống)',
+    orientation: 'portrait',
+    hasSubject: false,
+  },
 ];
+
+export interface AttachedMinutesDocument {
+  id: string;
+  title: string;
+  subtitle: string;
+  url: string;
+  downloadFileName: string;
+}
+
+export const ATTACHED_MINUTES_DOCUMENTS: AttachedMinutesDocument[] = [
+  {
+    id: 'reg_proctor',
+    title: 'Quy định đối với cán bộ coi thi',
+    subtitle: 'Bản gốc PDF (Thông tư 17/2023/TT-BGDĐT) · Giữ nguyên nội dung',
+    url: '/assets/aistudio/Quy___nh_V_i_c_n_b__coi_thi_404b147c.pdf',
+    downloadFileName: 'Quy_dinh_doi_voi_can_bo_coi_thi.pdf',
+  },
+  {
+    id: 'reg_candidate',
+    title: 'Quy định đối với thí sinh dự thi',
+    subtitle: 'Bản gốc PDF (Vận dụng Thông tư 17/2023/TT-BGDĐT) · Giữ nguyên nội dung',
+    url: '/assets/aistudio/Quy___nh_V_i_th__sinh_d__thi_87cf7857.pdf',
+    downloadFileName: 'Quy_dinh_doi_voi_thi_sinh_du_thi.pdf',
+  },
+];
+
+export async function fetchAttachedMinutesBlob(doc: AttachedMinutesDocument): Promise<Blob> {
+  const res = await fetch(doc.url);
+  if (!res.ok) {
+    throw new Error(`Không thể tải tệp gốc "${doc.title}" (HTTP ${res.status}).`);
+  }
+  return res.blob();
+}
+
+export async function downloadAttachedMinutesDoc(doc: AttachedMinutesDocument): Promise<void> {
+  const blob = await fetchAttachedMinutesBlob(doc);
+  saveAs(blob, doc.downloadFileName);
+}
 
 export interface MinutesExportContext {
   examName: string;
   siteName: ExamSite | string;
   examDate: string; // YYYY-MM-DD or ''
   subjectName: string;
+  schedules?: ExamScheduleItem[];
+}
+
+export interface DrumCommandRow {
+  time: string;
+  content: string;
+  signal: string;
+}
+
+function parseTimeToMinutes(hhmm: string): number {
+  const match = (hhmm || '07:30').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return 7 * 60 + 30;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 7 * 60 + 30;
+  return h * 60 + m;
+}
+
+function formatTimeFromMinutes(totalMinutes: number): string {
+  const wrapped = ((totalMinutes % 1440) + 1440) % 1440;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function buildDrumCommandRows(
+  startTime: string,
+  durationMinutes: number
+): DrumCommandRow[] {
+  const distributeMin = parseTimeToMinutes(startTime);
+  const duration = Math.max(0, Number(durationMinutes) || 0);
+  const beginWorkMin = distributeMin + 5;
+  const warnFiveMin = beginWorkMin + Math.max(0, duration - 5);
+  const endWorkMin = beginWorkMin + duration;
+
+  return [
+    {
+      time: formatTimeFromMinutes(distributeMin - 45),
+      content: 'Trống báo',
+      signal: '01 hồi trống',
+    },
+    {
+      time: formatTimeFromMinutes(distributeMin - 30),
+      content: 'Gọi thí sinh vào phòng thi',
+      signal: '05 tiếng',
+    },
+    {
+      time: formatTimeFromMinutes(distributeMin),
+      content: 'Giám thị phát đề cho thí sinh',
+      signal: '03 tiếng',
+    },
+    {
+      time: formatTimeFromMinutes(beginWorkMin),
+      content: 'Bắt đầu tính giờ làm bài',
+      signal: '01 tiếng',
+    },
+    {
+      time: formatTimeFromMinutes(warnFiveMin),
+      content: 'Báo còn 05 phút làm bài',
+      signal: '01 tiếng',
+    },
+    {
+      time: formatTimeFromMinutes(endWorkMin),
+      content: 'Hết giờ làm bài, giám thị thu bài',
+      signal: '01 hồi trống',
+    },
+  ];
+}
+
+export function sortSchedulesForDrum(schedules: ExamScheduleItem[]): ExamScheduleItem[] {
+  return [...schedules].sort((a, b) => {
+    const cmpDate = (a.examDate || '').localeCompare(b.examDate || '');
+    if (cmpDate !== 0) return cmpDate;
+    const cmpTime = parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime);
+    if (cmpTime !== 0) return cmpTime;
+    const cmpLevel = (a.level || '').localeCompare(b.level || '', 'vi');
+    if (cmpLevel !== 0) return cmpLevel;
+    return (a.subjectName || '').localeCompare(b.subjectName || '', 'vi');
+  });
+}
+
+function getDrumSchedulesForContext(ctx: MinutesExportContext): ExamScheduleItem[] {
+  if (ctx.schedules && ctx.schedules.length > 0) {
+    return sortSchedulesForDrum(ctx.schedules);
+  }
+  return [
+    {
+      id: 'fallback_drum',
+      subjectName: ctx.subjectName || 'Toán',
+      level: 'Cả hai',
+      grade: 'Tất cả',
+      examDate: ctx.examDate,
+      session: 'Buổi sáng',
+      startTime: '07:30',
+      durationMinutes: 90,
+      sites: [],
+    },
+  ];
+}
+
+function formatDrumScheduleSubtitle(sched: ExamScheduleItem): string {
+  const name = formatScheduleSubjectLabel(sched);
+  const dateStr = sched.examDate ? formatDateVN(sched.examDate) : '............';
+  const sessionStr = normalizeSessionLabel(sched.session);
+  const gradePart = sched.grade ? ` – Khối: ${sched.grade}` : '';
+  return `Môn: ${name}${gradePart} | Ngày ${dateStr} (${sessionStr}) – Làm bài: ${sched.durationMinutes} phút`;
 }
 
 export function extractDatePartsVN(isoDate: string): {
@@ -184,11 +341,15 @@ export function collectDefaultMinutesContexts(exam: Exam): MinutesExportContext[
   for (const sched of subjects) {
     const sites = ALL_SITES.filter((st) => sched.sites.includes(st));
     for (const site of sites) {
+      const siteSchedules = sortSchedulesForDrum(
+        subjects.filter((s) => s.sites.includes(site))
+      );
       contexts.push({
         examName: normalized.name,
         siteName: site,
         examDate: sched.examDate,
         subjectName: sched.subjectName,
+        schedules: siteSchedules,
       });
     }
   }
@@ -199,6 +360,7 @@ export function collectDefaultMinutesContexts(exam: Exam): MinutesExportContext[
       siteName: ALL_SITES[0],
       examDate: normalized.examDate,
       subjectName: normalized.subject || 'Toán',
+      schedules: sortSchedulesForDrum(subjects),
     });
   }
 
@@ -1033,6 +1195,96 @@ function renderSingleMinutePdf(
     return;
   }
 
+  if (tplId === 'M14') {
+    const pageH = doc.internal.pageSize.getHeight();
+    const drumSchedules = getDrumSchedulesForContext(ctx);
+    const headerPt = Math.min(fullPt, 12.5);
+    const lineH = Math.max(4.5, headerPt * 0.43);
+
+    // Top-right code label
+    doc.setFont(PDF_FONT_FAMILY, 'bold');
+    doc.setFontSize(headerPt);
+    doc.text('Mẫu M14', xEnd, topY, { align: 'right' });
+
+    // Centered bold header block
+    let y = topY + 2;
+    doc.setFont(PDF_FONT_FAMILY, 'bold');
+    doc.setFontSize(headerPt);
+    doc.text('ỦY BAN NHÂN DÂN XÃ BA VÌ', contentCenterX, y, { align: 'center' });
+    y += lineH;
+    const kyThiLines = doc.splitTextToSize(`KỲ THI: ${ctx.examName}`, contentW) as string[];
+    for (const seg of kyThiLines) {
+      doc.text(seg, contentCenterX, y, { align: 'center' });
+      y += lineH;
+    }
+    doc.setFontSize(Math.max(10, headerPt - 1));
+    const diemLines = doc.splitTextToSize(`ĐIỂM THI: ${ctx.siteName}`, contentW) as string[];
+    for (const seg of diemLines) {
+      doc.text(seg, contentCenterX, y, { align: 'center' });
+      y += lineH * 0.9;
+    }
+
+    // Centered Title
+    y += 5;
+    doc.setFont(PDF_FONT_FAMILY, 'bold');
+    doc.setFontSize(headerPt + 3);
+    doc.text('HIỆU LỆNH TRỐNG', contentCenterX, y, { align: 'center' });
+    y += 8;
+
+    const tblFontPt = drumSchedules.length <= 2 ? Math.min(fullPt, 12.5) : Math.min(fullPt - 1, 11.2);
+    const padV = drumSchedules.length <= 2 ? 3.2 : 2.1;
+
+    drumSchedules.forEach((sched, sIdx) => {
+      const approxBlockH = 8 + 7 * (padV * 2 + tblFontPt * 0.38 + 1.2);
+      if (sIdx > 0 && y + approxBlockH > pageH - bottomY) {
+        doc.addPage('a4', 'portrait');
+        y = topY;
+      }
+
+      doc.setFont(PDF_FONT_FAMILY, 'bold');
+      doc.setFontSize(Math.max(9.5, tblFontPt - 0.5));
+      const subLines = doc.splitTextToSize(formatDrumScheduleSubtitle(sched), contentW) as string[];
+      for (const seg of subLines) {
+        doc.text(seg, marginLeft, y);
+        y += Math.max(4, tblFontPt * 0.42);
+      }
+      y += 1.5;
+
+      const drumRows = buildDrumCommandRows(sched.startTime, sched.durationMinutes);
+      autoTable(doc, {
+        startY: y,
+        margin: { left: marginLeft, right: marginRight, top: topY, bottom: bottomY },
+        head: [['Thời gian', 'Nội dung hiệu lệnh', 'Hiệu lệnh\ntrống']],
+        body: drumRows.map((r) => [r.time, r.content, r.signal]),
+        theme: 'grid',
+        styles: {
+          font: PDF_FONT_FAMILY,
+          fontSize: tblFontPt,
+          textColor: [0, 0, 0],
+          lineColor: [0, 0, 0],
+          lineWidth: 0.25,
+          cellPadding: { top: padV, bottom: padV, left: 3, right: 3 },
+          valign: 'middle',
+        },
+        headStyles: {
+          fillColor: [255, 255, 255],
+          textColor: [0, 0, 0],
+          fontStyle: 'bold',
+          halign: 'center',
+        },
+        columnStyles: {
+          0: { cellWidth: contentW * 0.17, halign: 'center', fontStyle: 'bold' },
+          1: { cellWidth: contentW * 0.62, halign: 'left' },
+          2: { cellWidth: contentW * 0.21, halign: 'center' },
+        },
+        rowPageBreak: 'avoid',
+      });
+
+      y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
+    });
+    return;
+  }
+
   // M13
   let y = drawMinutesPdfHeader(doc, 'Mẫu M13', ctx.examName, ctx.siteName, topY, marginLeft, marginRight, fullPt);
 
@@ -1110,8 +1362,14 @@ export async function buildExamMinutesPdfBlob(
   await registerVietnameseFonts(doc);
 
   let isFirstPage = true;
+  const seenM14Sites = new Set<string>();
   for (const ctx of contexts) {
     for (const tplId of templateIds) {
+      if (tplId === 'M14') {
+        const siteKey = String(ctx.siteName || '');
+        if (seenM14Sites.has(siteKey)) continue;
+        seenM14Sites.add(siteKey);
+      }
       const meta = EXAM_MINUTES_TEMPLATES.find((t) => t.id === tplId)!;
       if (!isFirstPage) {
         doc.addPage('a4', meta.orientation);
@@ -2009,6 +2267,63 @@ function buildMinuteSectionDocx(
         100
       ),
     ];
+  } else if (tplId === 'M14') {
+    const drumSchedules = getDrumSchedulesForContext(ctx);
+    const tblPt = drumSchedules.length <= 2 ? fullPt : Math.min(fullPt - 1, 11.5);
+    const padV = drumSchedules.length <= 2 ? 95 : 65;
+
+    const drumElements: (Paragraph | Table)[] = [
+      new Paragraph({
+        alignment: AlignmentType.RIGHT,
+        spacing: { before: 0, after: 40 },
+        children: [makeRun('Mẫu M14', fullPt, { bold: true })],
+      }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 0, after: 30 },
+        children: [makeRun('ỦY BAN NHÂN DÂN XÃ BA VÌ', fullPt, { bold: true })],
+      }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 0, after: 20 },
+        children: [makeRun(`KỲ THI: ${ctx.examName}`, fullPt, { bold: true })],
+      }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 0, after: 140 },
+        children: [makeRun(`ĐIỂM THI: ${ctx.siteName}`, Math.max(10, fullPt - 1), { bold: true })],
+      }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 120, after: 180 },
+        children: [makeRun('HIỆU LỆNH TRỐNG', fullPt + 3, { bold: true })],
+      }),
+    ];
+
+    drumSchedules.forEach((sched) => {
+      const drumRows = buildDrumCommandRows(sched.startTime, sched.durationMinutes);
+      drumElements.push(
+        new Paragraph({
+          alignment: AlignmentType.LEFT,
+          keepNext: true,
+          spacing: { before: 160, after: 60 },
+          children: [makeRun(formatDrumScheduleSubtitle(sched), tblPt, { bold: true })],
+        })
+      );
+      drumElements.push(
+        buildDocxTableGrid(
+          ['Thời gian', 'Nội dung hiệu lệnh', 'Hiệu lệnh trống'],
+          drumRows.map((r) => [r.time, r.content, r.signal]),
+          [0.17, 0.62, 0.21],
+          contentWidthDxa,
+          tblPt,
+          padV,
+          [0, 2]
+        )
+      );
+    });
+
+    children = drumElements;
   } else {
     // M13
     children = [
@@ -2064,8 +2379,14 @@ export async function buildExamMinutesDocxBlob(
     throw new Error('Vui lòng chọn ít nhất một mẫu biên bản và thông tin kỳ thi để xuất Word.');
   }
   const sections = [];
+  const seenM14Sites = new Set<string>();
   for (const ctx of contexts) {
     for (const tplId of templateIds) {
+      if (tplId === 'M14') {
+        const siteKey = String(ctx.siteName || '');
+        if (seenM14Sites.has(siteKey)) continue;
+        seenM14Sites.add(siteKey);
+      }
       sections.push(buildMinuteSectionDocx(tplId, ctx, fontSize));
     }
   }
@@ -2163,15 +2484,22 @@ export async function buildExamMinutesExcelBlob(
   const usedSheetNames = new Set<string>();
   const fontPt = fontSize === 14 ? 12 : 11;
 
+  const seenM14Sites = new Set<string>();
   for (const ctx of contexts) {
     const dp = extractDatePartsVN(ctx.examDate);
     const subjectText = ctx.subjectName || '........................';
     const prefixCode = `${shortSiteCode(ctx.siteName)}_${ctx.subjectName ? ctx.subjectName.slice(0, 6) + '_' : ''}`;
 
     for (const tplId of templateIds) {
+      if (tplId === 'M14') {
+        const siteKey = String(ctx.siteName || '');
+        if (seenM14Sites.has(siteKey)) continue;
+        seenM14Sites.add(siteKey);
+      }
       const meta = EXAM_MINUTES_TEMPLATES.find((t) => t.id === tplId)!;
+      const drumCount = tplId === 'M14' ? getDrumSchedulesForContext(ctx).length : 1;
       const sheetName = sanitizeSheetName(
-        `${tplId}_${prefixCode}`,
+        tplId === 'M14' ? `M14_${shortSiteCode(ctx.siteName)}_LichTrong` : `${tplId}_${prefixCode}`,
         tplId,
         usedSheetNames
       );
@@ -2181,7 +2509,7 @@ export async function buildExamMinutesExcelBlob(
           orientation: meta.orientation,
           fitToPage: true,
           fitToWidth: 1,
-          fitToHeight: 1,
+          fitToHeight: tplId === 'M14' && drumCount > 3 ? 0 : 1,
           horizontalCentered: true,
           margins: EXCEL_A4_STD_MARGINS,
         },
@@ -2690,6 +3018,63 @@ export async function buildExamMinutesExcelBlob(
         ws.getCell(`D${sRow + 1}`).value = '(Ký và ghi rõ họ tên)';
         ws.getCell(`D${sRow + 1}`).font = { name: 'Times New Roman', size: fontPt - 1, italic: true };
         ws.getCell(`D${sRow + 1}`).alignment = { horizontal: 'center' };
+      } else if (tplId === 'M14') {
+        const drumSchedules = getDrumSchedulesForContext(ctx);
+        ws.columns = [{ width: 16 }, { width: 52 }, { width: 20 }];
+
+        ws.getCell('C1').value = 'Mẫu M14';
+        ws.getCell('C1').font = { name: 'Times New Roman', size: fontPt, bold: true };
+        ws.getCell('C1').alignment = { horizontal: 'right', vertical: 'middle' };
+
+        ws.mergeCells('A2:C2');
+        ws.getCell('A2').value = 'ỦY BAN NHÂN DÂN XÃ BA VÌ';
+        ws.getCell('A2').font = { name: 'Times New Roman', size: fontPt + 1, bold: true };
+        ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
+
+        ws.mergeCells('A3:C3');
+        ws.getCell('A3').value = `KỲ THI: ${ctx.examName}`;
+        ws.getCell('A3').font = { name: 'Times New Roman', size: fontPt + 1, bold: true };
+        ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+
+        ws.mergeCells('A4:C4');
+        ws.getCell('A4').value = `ĐIỂM THI: ${ctx.siteName}`;
+        ws.getCell('A4').font = { name: 'Times New Roman', size: fontPt, bold: true };
+        ws.getCell('A4').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+
+        ws.mergeCells('A6:C6');
+        ws.getCell('A6').value = 'HIỆU LỆNH TRỐNG';
+        ws.getCell('A6').font = { name: 'Times New Roman', size: fontPt + 4, bold: true };
+        ws.getCell('A6').alignment = { horizontal: 'center', vertical: 'middle' };
+        ws.getRow(6).height = 28;
+
+        let nextRow = 8;
+        drumSchedules.forEach((sched) => {
+          ws.mergeCells(`A${nextRow}:C${nextRow}`);
+          const titleCell = ws.getCell(`A${nextRow}`);
+          titleCell.value = formatDrumScheduleSubtitle(sched);
+          titleCell.font = { name: 'Times New Roman', size: fontPt + 0.5, bold: true };
+          titleCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+          ws.getRow(nextRow).height = 22;
+          nextRow += 1;
+
+          const h = ws.getRow(nextRow);
+          h.values = ['Thời gian', 'Nội dung hiệu lệnh', 'Hiệu lệnh\ntrống'];
+          h.height = 34;
+          applyThinBorderRow(h, 3, fontPt + 1, true, [1, 2, 3]);
+          nextRow += 1;
+
+          const drumRows = buildDrumCommandRows(sched.startTime, sched.durationMinutes);
+          drumRows.forEach((dr) => {
+            const r = ws.getRow(nextRow);
+            r.values = [dr.time, dr.content, dr.signal];
+            r.height = 26;
+            applyThinBorderRow(r, 3, fontPt + 1, false, [1, 3]);
+            r.getCell(1).font = { name: 'Times New Roman', size: fontPt + 1, bold: true };
+            nextRow += 1;
+          });
+
+          nextRow += 1;
+        });
       } else {
         // M13
         ws.columns = [

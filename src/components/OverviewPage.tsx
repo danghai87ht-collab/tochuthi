@@ -3,6 +3,7 @@ import { ArrowRight, CheckCircle2, Circle, FolderArchive, Plus } from 'lucide-re
 import type { Exam, ExamSite, FormRecord, NavSection, Student } from '../types/exam';
 import { formatDateVN } from '../utils/examAlgorithms';
 import {
+  formatScheduleSubjectLabel,
   getPlanKey,
   getSitesForMode,
   normalizeExam,
@@ -227,7 +228,7 @@ export function OverviewPage({
                 <option value="ALL">Tất cả môn thi ({schoolWideStats.allSubjects.length})</option>
                 {schoolWideStats.allSubjects.map((sub) => (
                   <option key={sub.id} value={sub.id}>
-                    {sub.subjectName} ({formatDateVN(sub.examDate)})
+                    {formatScheduleSubjectLabel(sub)} ({formatDateVN(sub.examDate)})
                   </option>
                 ))}
               </select>

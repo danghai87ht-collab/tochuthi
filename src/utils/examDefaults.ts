@@ -248,6 +248,13 @@ export function normalizeExam(raw: Exam): Exam {
   };
 }
 
+export function formatScheduleSubjectLabel(sub: Pick<ExamScheduleItem, 'subjectName' | 'level'>): string {
+  if (sub.level && sub.level !== 'Cả hai') {
+    return `${sub.subjectName} (${sub.level})`;
+  }
+  return sub.subjectName;
+}
+
 export function getPlanKey(scheduleId: string, site: ExamSite): string {
   return `${scheduleId}__${site}`;
 }
@@ -324,6 +331,10 @@ export function detectScheduleRoomConflicts(exam: Exam): ScheduleConflict[] {
       if (!timeOverlaps) continue;
 
       const sharedSites = a.sites.filter((s) => b.sites.includes(s));
+      const disjointLevels =
+        (a.level === 'Tiểu học' && b.level === 'THCS') ||
+        (a.level === 'THCS' && b.level === 'Tiểu học');
+
       for (const site of sharedSites) {
         const planA = plans[getPlanKey(a.id, site)];
         const planB = plans[getPlanKey(b.id, site)];
@@ -332,10 +343,17 @@ export function detectScheduleRoomConflicts(exam: Exam): ScheduleConflict[] {
           .filter((r) => roomNamesA.has(r.name.trim().toLowerCase()))
           .map((r) => r.name);
 
+        if (disjointLevels && overlappingRooms.length === 0) {
+          continue;
+        }
+
+        const labelA = formatScheduleSubjectLabel(a);
+        const labelB = formatScheduleSubjectLabel(b);
+
         const message =
           overlappingRooms.length > 0
-            ? `Cảnh báo trùng phòng tại ${site}: ${overlappingRooms.join(', ')} được phân công cho cả "${a.subjectName}" và "${b.subjectName}" vào ${a.examDate} (${a.startTime}).`
-            : `Cảnh báo trùng giờ thi tại ${site}: "${a.subjectName}" (${a.startTime}) và "${b.subjectName}" (${b.startTime}) thi trùng khung giờ ngày ${a.examDate}.`;
+            ? `Cảnh báo trùng phòng tại ${site}: ${overlappingRooms.join(', ')} được phân công cho cả "${labelA}" và "${labelB}" vào ${a.examDate} (${a.startTime}).`
+            : `Cảnh báo trùng giờ thi tại ${site}: "${labelA}" (${a.startTime}) và "${labelB}" (${b.startTime}) thi trùng khung giờ ngày ${a.examDate}.`;
 
         conflicts.push({
           scheduleA: a,

@@ -12,6 +12,7 @@ import type {
 import { formatDateVN, sortStudentsBySbd } from '../utils/examAlgorithms';
 import {
   ALL_SITES,
+  formatScheduleSubjectLabel,
   getPlanKey,
   getStudentsForScheduleAndSite,
   normalizeExam,
@@ -342,7 +343,7 @@ export function GradingSheetPage({
             >
               {subjects.map((sub) => (
                 <option key={sub.id} value={sub.id}>
-                  {sub.subjectName} — {formatDateVN(sub.examDate)} ({normalizeSessionLabel(sub.session)})
+                  {formatScheduleSubjectLabel(sub)} — {formatDateVN(sub.examDate)} ({normalizeSessionLabel(sub.session)})
                 </option>
               ))}
             </select>

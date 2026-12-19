@@ -4,6 +4,7 @@ import type { Exam, ExamSite, ExportOptions, FormRecord, Student } from '../type
 import { formatDateVN, sortStudentsBySbd } from '../utils/examAlgorithms';
 import {
   ALL_SITES,
+  formatScheduleSubjectLabel,
   getPlanKey,
   getStudentsForScheduleAndSite,
   normalizeExam,
@@ -303,7 +304,7 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
               <option value="ALL_SUBJECTS">Tất cả môn ({subjects.length})</option>
               {subjects.map((sub) => (
                 <option key={sub.id} value={sub.id}>
-                  {sub.subjectName} ({formatDateVN(sub.examDate)})
+                  {formatScheduleSubjectLabel(sub)} ({formatDateVN(sub.examDate)})
                 </option>
               ))}
             </select>

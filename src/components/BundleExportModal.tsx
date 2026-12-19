@@ -13,6 +13,10 @@ import {
   exportExamFormsArchiveZip,
   type ArchiveFormatChoice,
 } from '../utils/exporters';
+import {
+  ATTACHED_MINUTES_DOCUMENTS,
+  EXAM_MINUTES_TEMPLATES,
+} from '../utils/minutesExporters';
 
 interface BundleExportModalProps {
   open: boolean;
@@ -187,11 +191,13 @@ export function BundleExportModal({
                     className="h-3.5 w-3.5 rounded text-blue-900"
                   />
                   <span>
-                    <strong>04_Bo_bien_ban_thi/</strong> — Bộ biên bản phục vụ thi (Mẫu M1 – M13)
+                    <strong>04_Bo_bien_ban_thi/</strong> — Bộ biên bản (Mẫu M1 – M13), Mẫu M14 (file PDF riêng) &amp; 2 file PDF quy định gốc
                   </span>
                 </label>
                 <span className="font-mono-num font-semibold text-slate-900">
-                  {includeMinutes ? '12 mẫu' : 'Bỏ qua'}
+                  {includeMinutes
+                    ? `${EXAM_MINUTES_TEMPLATES.length - 1} mẫu + M14 PDF + ${ATTACHED_MINUTES_DOCUMENTS.length} PDF gốc`
+                    : 'Bỏ qua'}
                 </span>
               </li>
             </ul>

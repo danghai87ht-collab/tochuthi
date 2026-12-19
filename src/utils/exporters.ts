@@ -42,11 +42,13 @@ import {
   SITE_MAIN,
 } from './examDefaults';
 import {
+  ATTACHED_MINUTES_DOCUMENTS,
   buildExamMinutesDocxBlob,
   buildExamMinutesExcelBlob,
   buildExamMinutesPdfBlob,
   collectDefaultMinutesContexts,
   EXAM_MINUTES_TEMPLATES,
+  fetchAttachedMinutesBlob,
 } from './minutesExporters';
 import {
   A4_STD_MARGINS_MM,
@@ -3117,10 +3119,16 @@ export async function buildExamFormsArchiveZipBlob(
     const dirMinutes = zip.folder('04_Bo_bien_ban_thi')!;
     const contexts = collectDefaultMinutesContexts(exam);
     const allTemplateIds = EXAM_MINUTES_TEMPLATES.map((t) => t.id);
+    const pdfMinutesIds = allTemplateIds.filter((id) => id !== 'M14');
     if (includePdf) {
       dirMinutes.file(
         `Bo_bien_ban_thi_${slug}.pdf`,
-        await buildExamMinutesPdfBlob(contexts, allTemplateIds, fontSize)
+        await buildExamMinutesPdfBlob(contexts, pdfMinutesIds, fontSize)
+      );
+      fileCount += 1;
+      dirMinutes.file(
+        `Lich_trong_Hieu_lenh_trong_${slug}.pdf`,
+        await buildExamMinutesPdfBlob(contexts, ['M14'], fontSize)
       );
       fileCount += 1;
     }
@@ -3136,6 +3144,11 @@ export async function buildExamFormsArchiveZipBlob(
         `Bo_bien_ban_thi_${slug}.xlsx`,
         await buildExamMinutesExcelBlob(contexts, allTemplateIds, fontSize)
       );
+      fileCount += 1;
+    }
+    for (const attached of ATTACHED_MINUTES_DOCUMENTS) {
+      const originalBlob = await fetchAttachedMinutesBlob(attached);
+      dirMinutes.file(attached.downloadFileName, originalBlob);
       fileCount += 1;
     }
   }

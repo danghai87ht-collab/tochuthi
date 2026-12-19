@@ -1,14 +1,25 @@
 import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { FileDown, FileSpreadsheet, FileText, Printer } from 'lucide-react';
+import { Download, Eye, FileDown, FileSpreadsheet, FileText, Printer, X } from 'lucide-react';
 import type { Exam, ExamSite, ExportFontSize, FormRecord } from '../types/exam';
 import { formatDateVN } from '../utils/examAlgorithms';
-import { ALL_SITES, normalizeExam, normalizeSessionLabel, SITE_MAIN } from '../utils/examDefaults';
 import {
+  ALL_SITES,
+  formatScheduleSubjectLabel,
+  normalizeExam,
+  normalizeSessionLabel,
+  SITE_MAIN,
+} from '../utils/examDefaults';
+import {
+  ATTACHED_MINUTES_DOCUMENTS,
+  buildDrumCommandRows,
+  downloadAttachedMinutesDoc,
   EXAM_MINUTES_TEMPLATES,
   exportExamMinutesDocx,
   exportExamMinutesExcel,
   exportExamMinutesPdf,
   extractDatePartsVN,
+  sortSchedulesForDrum,
+  type AttachedMinutesDocument,
   type ExamMinutesTemplateId,
   type MinutesExportContext,
 } from '../utils/minutesExporters';
@@ -61,6 +72,8 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
   const [selectedTemplates, setSelectedTemplates] = useState<ExamMinutesTemplateId[]>(ALL_TEMPLATE_IDS);
   const [fontSize, setFontSize] = useState<ExportFontSize>(13);
   const [busyFormat, setBusyFormat] = useState<'docx' | 'xlsx' | 'pdf' | null>(null);
+  const [viewingDoc, setViewingDoc] = useState<AttachedMinutesDocument | null>(null);
+  const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!normalizedExam) return;
@@ -92,6 +105,7 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
           siteName: st,
           examDate: normalizedExam.examDate,
           subjectName: normalizedExam.subject || 'Toán',
+          schedules: sortSchedulesForDrum(subjects.filter((s) => s.sites.includes(st))),
         });
       }
       return result;
@@ -111,6 +125,7 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
           siteName: st,
           examDate: sub.examDate,
           subjectName: sub.subjectName,
+          schedules: sortSchedulesForDrum(subjects.filter((s) => s.sites.includes(st))),
         });
       }
     }
@@ -133,7 +148,7 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
       <div className="rounded-lg border border-slate-200 bg-white p-10 text-center">
         <p className="text-base font-medium text-slate-800">Chưa chọn kỳ thi</p>
         <p className="mt-1 text-sm text-slate-500">
-          Vui lòng chọn kỳ thi để xem và xuất bộ biên bản phục vụ coi thi (Mẫu M1 – M13).
+          Vui lòng chọn kỳ thi để xem và xuất bộ biên bản phục vụ coi thi (Mẫu M1 – M14).
         </p>
       </div>
     );
@@ -234,7 +249,7 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
             >
               {subjects.map((sub) => (
                 <option key={sub.id} value={sub.id}>
-                  {sub.subjectName} — Ngày {formatDateVN(sub.examDate)} ({normalizeSessionLabel(sub.session)})
+                  {formatScheduleSubjectLabel(sub)} — Ngày {formatDateVN(sub.examDate)} ({normalizeSessionLabel(sub.session)})
                 </option>
               ))}
               {subjects.length > 1 && (
@@ -263,7 +278,7 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
         <div className="border-t border-slate-100 pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
             <span className="text-xs font-semibold text-slate-800">
-              Chọn mẫu biên bản trong bộ (Mẫu M1 – M13):
+              Chọn mẫu biên bản trong bộ (Mẫu M1 – M14):
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -271,7 +286,7 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                 onClick={() => setSelectedTemplates(ALL_TEMPLATE_IDS)}
                 className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
               >
-                Chọn tất cả (12 mẫu)
+                Chọn tất cả ({ALL_TEMPLATE_IDS.length} mẫu)
               </button>
               <button
                 type="button"
@@ -321,6 +336,72 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
           <strong className="text-slate-900">Điểm thi</strong>,{' '}
           <strong className="text-slate-900">Ngày thi</strong> và{' '}
           <strong className="text-slate-900">Môn thi</strong> theo thông tin đã chọn.
+        </div>
+      </div>
+
+      {/* Original Attached PDF Regulations (Unmodified, not converted to templates) */}
+      <div className="no-print rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+        <div>
+          <h3 className="text-xs font-semibold text-slate-800">
+            Tài liệu quy định đính kèm nguyên bản (PDF gốc)
+          </h3>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Giữ nguyên 100% nội dung và định dạng file gốc, không tạo thành biểu mẫu. Tự động kèm theo trong thư mục{' '}
+            <strong className="text-slate-700">04_Bo_bien_ban_thi/</strong> khi xuất gói hồ sơ nén.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {ATTACHED_MINUTES_DOCUMENTS.map((docItem) => (
+            <div
+              key={docItem.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 bg-slate-50/70 px-3.5 py-2.5"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-red-200 bg-red-50 text-red-700">
+                  <FileText className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-slate-900">
+                    {docItem.title}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500">{docItem.subtitle}</div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setViewingDoc(docItem)}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  Xem bản gốc
+                </button>
+                <button
+                  type="button"
+                  disabled={downloadingDocId === docItem.id}
+                  onClick={async () => {
+                    setDownloadingDocId(docItem.id);
+                    try {
+                      await downloadAttachedMinutesDoc(docItem);
+                      await onRecordForm(
+                        'exam_minutes',
+                        `Tải file gốc: ${docItem.title}`,
+                        'pdf'
+                      );
+                    } finally {
+                      setDownloadingDocId(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {downloadingDocId === docItem.id ? 'Đang tải...' : 'Tải PDF gốc'}
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -404,33 +485,41 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
         </div>
       ) : (
         <div className="print-only-area space-y-6">
-          {exportContexts.map((ctx, cIdx) => {
-            const dp = extractDatePartsVN(ctx.examDate);
-            const subjectText = ctx.subjectName || '';
-            const baseSheetPt = fontSize === 14 ? 12.5 : 11.5;
+          {(() => {
+            const seenM14Sites = new Set<string>();
+            return exportContexts.map((ctx, cIdx) => {
+              const dp = extractDatePartsVN(ctx.examDate);
+              const subjectText = ctx.subjectName || '';
+              const baseSheetPt = fontSize === 14 ? 12.5 : 11.5;
 
-            return orderedSelectedTemplates.map((tplId) => {
-              const meta = EXAM_MINUTES_TEMPLATES.find((t) => t.id === tplId)!;
-              const isLandscape = meta.orientation === 'landscape';
-              const sheetClass = isLandscape ? 'minutes-landscape-sheet' : 'minutes-portrait-sheet';
-              const isCompact = tplId === 'M2' || tplId === 'M4' || tplId === 'M5' || tplId === 'M6_M7' || tplId === 'M10' || tplId === 'M11';
-              const printFitVars = {
-                '--print-font-size': `${tplId === 'M6_M7' ? 10 : isLandscape ? 10 : isCompact ? 10.5 : fontSize === 14 ? 13 : 12}pt`,
-                '--print-cell-py': tplId === 'M2' || tplId === 'M4' || tplId === 'M5' ? '2px' : '3px',
-                '--print-sheet-pad': '0mm',
-              } as CSSProperties;
+              return orderedSelectedTemplates.map((tplId) => {
+                if (tplId === 'M14') {
+                  const siteKey = String(ctx.siteName || '');
+                  if (seenM14Sites.has(siteKey)) return null;
+                  seenM14Sites.add(siteKey);
+                }
+                const meta = EXAM_MINUTES_TEMPLATES.find((t) => t.id === tplId)!;
+                const isLandscape = meta.orientation === 'landscape';
+                const sheetClass = isLandscape ? 'minutes-landscape-sheet' : 'minutes-portrait-sheet';
+                const isCompact = tplId === 'M2' || tplId === 'M4' || tplId === 'M5' || tplId === 'M6_M7' || tplId === 'M10' || tplId === 'M11';
+                const printFitVars = {
+                  '--print-font-size': `${tplId === 'M6_M7' ? 10 : isLandscape ? 10 : isCompact ? 10.5 : fontSize === 14 ? 13 : 12}pt`,
+                  '--print-cell-py': tplId === 'M2' || tplId === 'M4' || tplId === 'M5' ? '2px' : '3px',
+                  '--print-sheet-pad': '0mm',
+                } as CSSProperties;
 
-              return (
-                <div
-                  key={`${cIdx}_${tplId}`}
-                  className={`print-page-break doc-preview-sheet ${sheetClass} mx-auto rounded-lg border border-slate-300 bg-white shadow-xs`}
-                  style={{
-                    maxWidth: isLandscape ? '297mm' : '210mm',
-                    padding: '20mm 15mm 20mm 20mm',
-                    fontSize: `${baseSheetPt}pt`,
-                    ...printFitVars,
-                  }}
-                >
+                return (
+                  <div
+                    key={`${cIdx}_${tplId}`}
+                    className={`print-page-break doc-preview-sheet ${sheetClass} mx-auto rounded-lg border border-slate-300 bg-white shadow-xs`}
+                    style={{
+                      maxWidth: isLandscape ? '297mm' : '210mm',
+                      padding: '20mm 15mm 20mm 20mm',
+                      fontSize: `${baseSheetPt}pt`,
+                      ...(tplId === 'M14' ? { breakInside: 'auto', pageBreakInside: 'auto' } : {}),
+                      ...printFitVars,
+                    }}
+                  >
                   {tplId === 'M1' && (
                     <div className="space-y-3">
                       <MinutesSheetHeader code="Mẫu M1" examName={ctx.examName} siteName={ctx.siteName} />
@@ -1048,10 +1137,155 @@ export function ExamMinutesPage({ exam, onRecordForm }: ExamMinutesPageProps) {
                       </div>
                     </div>
                   )}
+
+                  {tplId === 'M14' && (
+                    <div className="space-y-4">
+                      <div className="text-right font-bold text-[0.92em]">Mẫu M14</div>
+                      <div className="space-y-0.5 text-center font-bold leading-snug">
+                        <div className="text-[1.02em]">ỦY BAN NHÂN DÂN XÃ BA VÌ</div>
+                        <div className="text-[1.04em]">KỲ THI: {ctx.examName}</div>
+                        <div className="text-[0.94em]">ĐIỂM THI: {ctx.siteName}</div>
+                      </div>
+                      <div className="pt-3 text-center text-[1.28em] font-bold uppercase tracking-wide">
+                        HIỆU LỆNH TRỐNG
+                      </div>
+                      <div className="space-y-5 pt-1">
+                        {sortSchedulesForDrum(
+                          ctx.schedules && ctx.schedules.length > 0
+                            ? ctx.schedules
+                            : [
+                                {
+                                  id: 'fallback',
+                                  subjectName: ctx.subjectName || 'Toán',
+                                  level: 'Cả hai',
+                                  grade: 'Tất cả',
+                                  examDate: ctx.examDate,
+                                  session: 'Buổi sáng',
+                                  startTime: '07:30',
+                                  durationMinutes: 90,
+                                  sites: [],
+                                },
+                              ]
+                        ).map((sched) => {
+                          const rows = buildDrumCommandRows(sched.startTime, sched.durationMinutes);
+                          const dateStr = sched.examDate
+                            ? formatDateVN(sched.examDate)
+                            : '............';
+                          const gradePart = sched.grade ? ` – Khối: ${sched.grade}` : '';
+                          return (
+                            <div
+                              key={sched.id}
+                              style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
+                              className="space-y-1.5"
+                            >
+                              <div className="font-bold text-[0.98em]">
+                                Môn: {formatScheduleSubjectLabel(sched)}
+                                {gradePart} | Ngày {dateStr} ({normalizeSessionLabel(sched.session)})
+                                {' – '}Làm bài: {sched.durationMinutes} phút
+                              </div>
+                              <table className="w-full text-[1.02em]">
+                                <thead>
+                                  <tr className="text-center font-bold">
+                                    <th className="w-[17%] px-2 py-2.5 align-middle">Thời gian</th>
+                                    <th className="w-[62%] px-3 py-2.5 align-middle">
+                                      Nội dung hiệu lệnh
+                                    </th>
+                                    <th className="w-[21%] px-2 py-2.5 align-middle">
+                                      Hiệu lệnh
+                                      <br />
+                                      trống
+                                    </th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {rows.map((r, rIdx) => (
+                                    <tr key={rIdx}>
+                                      <td className="px-2 py-2.5 text-center font-bold tabular-nums">
+                                        {r.time}
+                                      </td>
+                                      <td className="px-3 py-2.5 text-left">{r.content}</td>
+                                      <td className="px-2 py-2.5 text-center">{r.signal}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              );
+                );
+              });
             });
-          })}
+          })()}
+        </div>
+      )}
+
+      {/* Inline Original PDF Viewer Modal */}
+      {viewingDoc && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-semibold text-slate-900">
+                  {viewingDoc.title}
+                </h3>
+                <p className="truncate text-xs text-slate-500">{viewingDoc.subtitle}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={downloadingDocId === viewingDoc.id}
+                  onClick={async () => {
+                    setDownloadingDocId(viewingDoc.id);
+                    try {
+                      await downloadAttachedMinutesDoc(viewingDoc);
+                      await onRecordForm(
+                        'exam_minutes',
+                        `Tải file gốc: ${viewingDoc.title}`,
+                        'pdf'
+                      );
+                    } finally {
+                      setDownloadingDocId(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Tải PDF gốc
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingDoc(null)}
+                  className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                  aria-label="Đóng"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-slate-100">
+              <object
+                data={viewingDoc.url}
+                type="application/pdf"
+                className="h-full w-full"
+              >
+                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-slate-700">
+                  <p>Trình duyệt không hỗ trợ xem trực tiếp tệp PDF trong khung này.</p>
+                  <button
+                    type="button"
+                    onClick={() => downloadAttachedMinutesDoc(viewingDoc)}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-blue-900 px-4 py-2 text-xs font-medium text-white hover:bg-blue-950"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Tải PDF gốc về máy
+                  </button>
+                </div>
+              </object>
+            </div>
+          </div>
         </div>
       )}
     </div>
