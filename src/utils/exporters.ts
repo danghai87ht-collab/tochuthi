@@ -28,10 +28,18 @@ import type {
   GradingEntry,
   GradingSheet,
   PaperOrientation,
+  PhachSheet,
   Student,
   SubmissionSheet,
   SubmissionSheetEntry,
 } from '../types/exam';
+import {
+  buildPhachSheetsDocxBlob,
+  buildPhachSheetsExcelBlob,
+  buildPhachSheetsPdfBlob,
+  collectAllPhachGroupsForExam,
+  normalizePhachConfig,
+} from './phachExporters';
 import { formatDateVN, sortStudentsBySbd } from './examAlgorithms';
 import {
   ALL_SITES,
@@ -3000,6 +3008,8 @@ export async function buildExamFormsArchiveZipBlob(
     sheetOrientation?: PaperOrientation;
     fontSize?: ExportFontSize;
     includeMinutes?: boolean;
+    includePhach?: boolean;
+    phachSheets?: PhachSheet[];
   }
 ): Promise<{
   blob: Blob;
@@ -3009,8 +3019,10 @@ export async function buildExamFormsArchiveZipBlob(
 }> {
   const bundleData = collectAllExamFormGroups(exam, students);
   const includeMinutes = options?.includeMinutes ?? false;
+  const includePhach = options?.includePhach ?? false;
   if (
     !includeMinutes &&
+    !includePhach &&
     bundleData.attendanceGroups.length === 0 &&
     bundleData.submissionGroups.length === 0 &&
     bundleData.gradingGroups.length === 0
@@ -3153,6 +3165,35 @@ export async function buildExamFormsArchiveZipBlob(
     }
   }
 
+  if (includePhach) {
+    const phachCfg = normalizePhachConfig(exam.phachConfig);
+    const phachGroups = collectAllPhachGroupsForExam(exam, students, options?.phachSheets ?? []);
+    if (phachGroups.length > 0) {
+      const dirPhach = zip.folder('05_Phieu_ghi_so_phach')!;
+      if (includePdf) {
+        dirPhach.file(
+          `Phieu_ghi_so_phach_${slug}.pdf`,
+          await buildPhachSheetsPdfBlob(exam, phachGroups, sheetOpts, phachCfg)
+        );
+        fileCount += 1;
+      }
+      if (includeDocx) {
+        dirPhach.file(
+          `Phieu_ghi_so_phach_${slug}.docx`,
+          await buildPhachSheetsDocxBlob(exam, phachGroups, sheetOpts, phachCfg)
+        );
+        fileCount += 1;
+      }
+      if (includeXlsx) {
+        dirPhach.file(
+          `Phieu_ghi_so_phach_${slug}.xlsx`,
+          await buildPhachSheetsExcelBlob(exam, phachGroups, sheetOpts, phachCfg)
+        );
+        fileCount += 1;
+      }
+    }
+  }
+
   const blob = await zip.generateAsync({
     type: 'blob',
     compression: 'DEFLATE',
@@ -3172,6 +3213,8 @@ export async function exportExamFormsArchiveZip(
     sheetOrientation?: PaperOrientation;
     fontSize?: ExportFontSize;
     includeMinutes?: boolean;
+    includePhach?: boolean;
+    phachSheets?: PhachSheet[];
   }
 ): Promise<{
   filename: string;

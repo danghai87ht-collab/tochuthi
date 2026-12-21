@@ -7,7 +7,7 @@ import {
   FolderArchive,
   X,
 } from 'lucide-react';
-import type { Exam, ExportFontSize, FormRecord, Student } from '../types/exam';
+import type { Exam, ExportFontSize, FormRecord, PhachSheet, Student } from '../types/exam';
 import {
   collectAllExamFormGroups,
   exportExamFormsArchiveZip,
@@ -22,6 +22,7 @@ interface BundleExportModalProps {
   open: boolean;
   exam: Exam | null;
   students: Student[];
+  phachSheets?: PhachSheet[];
   onClose: () => void;
   onRecordForm: (
     type: FormRecord['type'],
@@ -58,6 +59,7 @@ export function BundleExportModal({
   open,
   exam,
   students,
+  phachSheets = [],
   onClose,
   onRecordForm,
   onNotify,
@@ -65,6 +67,7 @@ export function BundleExportModal({
   const [formatChoice, setFormatChoice] = useState<ArchiveFormatChoice>('all');
   const [fontSize, setFontSize] = useState<ExportFontSize>(13);
   const [includeMinutes, setIncludeMinutes] = useState<boolean>(true);
+  const [includePhach, setIncludePhach] = useState<boolean>(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -90,6 +93,8 @@ export function BundleExportModal({
         sheetOrientation: 'portrait',
         fontSize,
         includeMinutes,
+        includePhach,
+        phachSheets,
       });
 
       const recordedFormat: FormRecord['format'] =
@@ -104,7 +109,7 @@ export function BundleExportModal({
       );
       onNotify(
         'success',
-        `Đã xuất gói hồ sơ "${res.filename}" (${res.fileCount} tệp trong 3 thư mục). Bạn có thể giải nén trực tiếp bằng WinRAR.`
+        `Đã xuất gói hồ sơ "${res.filename}" (${res.fileCount} tệp). Bạn có thể giải nén trực tiếp bằng WinRAR.`
       );
       onClose();
     } catch (err) {
@@ -198,6 +203,22 @@ export function BundleExportModal({
                   {includeMinutes
                     ? `${EXAM_MINUTES_TEMPLATES.length - 1} mẫu + M14 PDF + ${ATTACHED_MINUTES_DOCUMENTS.length} PDF gốc`
                     : 'Bỏ qua'}
+                </span>
+              </li>
+              <li className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={includePhach}
+                    onChange={(e) => setIncludePhach(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded text-blue-900"
+                  />
+                  <span>
+                    <strong>05_Phieu_ghi_so_phach/</strong> — Phiếu ghi số phách (Khổ A4 dọc)
+                  </span>
+                </label>
+                <span className="font-mono-num font-semibold text-slate-900">
+                  {includePhach ? `${bundleSummary.gradingGroups.length} phiếu` : 'Bỏ qua'}
                 </span>
               </li>
             </ul>

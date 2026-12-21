@@ -95,6 +95,7 @@ export interface Exam {
   roomConfig: RoomConfig;
   subjects?: ExamScheduleItem[];
   roomPlans?: Record<string, SubjectSiteRoomPlan>;
+  phachConfig?: PhachConfig;
 }
 
 export interface Student {
@@ -157,10 +158,46 @@ export interface GradingSheet {
   updatedAt: string;
 }
 
+export type PhachMode = 'sequential' | 'random';
+export type PhachNumberingScope = 'continuous_across_rooms' | 'reset_per_room';
+
+export interface PhachConfig {
+  mode: PhachMode;
+  numberingScope: PhachNumberingScope;
+  prefix: string;
+  suffix: string;
+  startNumber: number;
+  digitCount: number;
+  step: number;
+  leaveBlank: boolean;
+  padTo20Rows: boolean;
+}
+
+export interface PhachSheetEntry {
+  studentId: string;
+  phach: string;
+  note: string;
+}
+
+export interface PhachSheet {
+  id: string;
+  examId: string;
+  scheduleId: string;
+  site: ExamSite;
+  roomId: string;
+  totalReceivedText: string;
+  totalRecordedText: string;
+  abnormalCountText: string;
+  notes: string;
+  entries: Record<string, PhachSheetEntry>;
+  updatedAt: string;
+}
+
 export type FormRecordType =
   | 'attendance_list'
   | 'submission_sheet'
   | 'grading_sheet'
+  | 'phach_sheet'
   | 'exam_minutes';
 
 export interface FormRecord {
@@ -181,6 +218,7 @@ export type NavSection =
   | 'attendance'
   | 'submission'
   | 'grading'
+  | 'phach'
   | 'minutes';
 
 export type PaperOrientation = 'portrait' | 'landscape';
@@ -199,5 +237,6 @@ export interface BackupPayload {
   students: Student[];
   submissionSheets: SubmissionSheet[];
   gradingSheets: GradingSheet[];
+  phachSheets?: PhachSheet[];
   formRecords: FormRecord[];
 }

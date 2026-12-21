@@ -7,6 +7,7 @@ import {
   DatabaseBackup,
   DoorOpen,
   FileCheck2,
+  FileDigit,
   FolderArchive,
   Hash,
   LayoutDashboard,
@@ -24,6 +25,7 @@ import type {
   FormRecord,
   GradingSheet,
   NavSection,
+  PhachSheet,
   RoomConfig,
   SbdConfig,
   Student,
@@ -41,11 +43,14 @@ import {
   getAllFormRecords,
   getAllStudents,
   getGradingSheetsByExam,
+  getPhachSheetsByExam,
   getSubmissionSheetsByExam,
   replaceExamStudents,
   restoreFromBackupPayload,
   saveExam,
   saveGradingSheet,
+  savePhachSheet,
+  savePhachSheetsBulk,
   saveStudent,
   saveStudentsBulk,
   saveSubmissionSheet,
@@ -59,6 +64,7 @@ import { RoomsPage } from './components/RoomsPage';
 import { AttendanceListPage } from './components/AttendanceListPage';
 import { SubmissionSheetPage } from './components/SubmissionSheetPage';
 import { GradingSheetPage } from './components/GradingSheetPage';
+import { PhachSheetPage } from './components/PhachSheetPage';
 import { ExamMinutesPage } from './components/ExamMinutesPage';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { BundleExportModal } from './components/BundleExportModal';
@@ -74,6 +80,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ cl
   { id: 'attendance', label: 'Danh sách dự thi', icon: ClipboardList },
   { id: 'submission', label: 'Phiếu thu bài', icon: FileCheck2 },
   { id: 'grading', label: 'Phiếu chấm bài', icon: Award },
+  { id: 'phach', label: 'Phiếu ghi số phách', icon: FileDigit },
   { id: 'minutes', label: 'Bộ biên bản thi', icon: ScrollText },
 ];
 
@@ -88,6 +95,7 @@ export default function App() {
   const [activeExamId, setActiveExamId] = useState<string | null>(null);
   const [submissionSheets, setSubmissionSheets] = useState<SubmissionSheet[]>([]);
   const [gradingSheets, setGradingSheets] = useState<GradingSheet[]>([]);
+  const [phachSheets, setPhachSheets] = useState<PhachSheet[]>([]);
   const [openCreateExamModal, setOpenCreateExamModal] = useState(false);
   const [bundleModalOpen, setBundleModalOpen] = useState(false);
 
@@ -116,16 +124,19 @@ export default function App() {
     setActiveExamId(validSelected);
     if (validSelected) {
       localStorage.setItem(ACTIVE_EXAM_KEY, validSelected);
-      const [subs, grads] = await Promise.all([
+      const [subs, grads, phachs] = await Promise.all([
         getSubmissionSheetsByExam(validSelected),
         getGradingSheetsByExam(validSelected),
+        getPhachSheetsByExam(validSelected),
       ]);
       setSubmissionSheets(subs);
       setGradingSheets(grads);
+      setPhachSheets(phachs);
     } else {
       localStorage.removeItem(ACTIVE_EXAM_KEY);
       setSubmissionSheets([]);
       setGradingSheets([]);
+      setPhachSheets([]);
     }
   }, []);
 
@@ -136,12 +147,14 @@ export default function App() {
   const handleSelectExam = async (examId: string) => {
     setActiveExamId(examId);
     localStorage.setItem(ACTIVE_EXAM_KEY, examId);
-    const [subs, grads] = await Promise.all([
+    const [subs, grads, phachs] = await Promise.all([
       getSubmissionSheetsByExam(examId),
       getGradingSheetsByExam(examId),
+      getPhachSheetsByExam(examId),
     ]);
     setSubmissionSheets(subs);
     setGradingSheets(grads);
+    setPhachSheets(phachs);
   };
 
   const activeExam = useMemo(() => {
@@ -330,6 +343,30 @@ export default function App() {
         return next;
       }
       return [...prev, sheet];
+    });
+  };
+
+  const handleSavePhachSheet = async (sheet: PhachSheet) => {
+    await savePhachSheet(sheet);
+    setPhachSheets((prev) => {
+      const idx = prev.findIndex((p) => p.id === sheet.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = sheet;
+        return next;
+      }
+      return [...prev, sheet];
+    });
+  };
+
+  const handleSavePhachSheetsBulk = async (sheets: PhachSheet[]) => {
+    await savePhachSheetsBulk(sheets);
+    setPhachSheets((prev) => {
+      const map = new Map(prev.map((p) => [p.id, p]));
+      for (const s of sheets) {
+        map.set(s.id, s);
+      }
+      return Array.from(map.values());
     });
   };
 
@@ -694,6 +731,18 @@ export default function App() {
                 />
               )}
 
+              {nav === 'phach' && (
+                <PhachSheetPage
+                  exam={activeExam}
+                  students={activeExamStudents}
+                  phachSheets={phachSheets}
+                  onSaveExam={handleSaveExam}
+                  onSavePhachSheet={handleSavePhachSheet}
+                  onSavePhachSheetsBulk={handleSavePhachSheetsBulk}
+                  onRecordForm={handleRecordForm}
+                />
+              )}
+
               {nav === 'minutes' && (
                 <ExamMinutesPage
                   exam={activeExam}
@@ -723,6 +772,7 @@ export default function App() {
         open={bundleModalOpen}
         exam={activeExam}
         students={activeExamStudents}
+        phachSheets={phachSheets}
         onClose={() => setBundleModalOpen(false)}
         onRecordForm={handleRecordForm}
         onNotify={showNotice}

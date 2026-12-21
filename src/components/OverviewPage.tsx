@@ -180,7 +180,7 @@ export function OverviewPage({
       detail: hasRooms ? 'Sẵn sàng in & xuất file' : 'Chờ chia phòng',
     },
     {
-      title: '6. Phiếu thu bài & Phiếu chấm bài',
+      title: '6. Phiếu thu, chấm & số phách',
       done: activeExamForms.length > 0,
       target: 'submission',
       detail:

@@ -5,6 +5,7 @@ import type {
   ExamSite,
   FormRecord,
   GradingSheet,
+  PhachSheet,
   SbdConfig,
   Student,
   SubmissionSheet,
@@ -31,6 +32,11 @@ interface BaViExamDB extends DBSchema {
     value: GradingSheet;
     indexes: { 'by_exam': string };
   };
+  phachSheets: {
+    key: string;
+    value: PhachSheet;
+    indexes: { 'by_exam': string };
+  };
   formRecords: {
     key: string;
     value: FormRecord;
@@ -39,7 +45,7 @@ interface BaViExamDB extends DBSchema {
 }
 
 const DB_NAME = 'ba_vi_exam_management_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase<BaViExamDB>> | null = null;
 
@@ -60,6 +66,10 @@ export function getDb(): Promise<IDBPDatabase<BaViExamDB>> {
         }
         if (!db.objectStoreNames.contains('gradingSheets')) {
           const store = db.createObjectStore('gradingSheets', { keyPath: 'id' });
+          store.createIndex('by_exam', 'examId');
+        }
+        if (!db.objectStoreNames.contains('phachSheets')) {
+          const store = db.createObjectStore('phachSheets', { keyPath: 'id' });
           store.createIndex('by_exam', 'examId');
         }
         if (!db.objectStoreNames.contains('formRecords')) {
@@ -94,7 +104,7 @@ export async function saveExam(exam: Exam): Promise<void> {
 export async function deleteExamCascade(examId: string): Promise<void> {
   const db = await getDb();
   const tx = db.transaction(
-    ['exams', 'students', 'submissionSheets', 'gradingSheets', 'formRecords'],
+    ['exams', 'students', 'submissionSheets', 'gradingSheets', 'phachSheets', 'formRecords'],
     'readwrite'
   );
 
@@ -113,6 +123,11 @@ export async function deleteExamCascade(examId: string): Promise<void> {
   const gradKeys = await tx.objectStore('gradingSheets').index('by_exam').getAllKeys(examId);
   for (const key of gradKeys) {
     await tx.objectStore('gradingSheets').delete(key);
+  }
+
+  const phachKeys = await tx.objectStore('phachSheets').index('by_exam').getAllKeys(examId);
+  for (const key of phachKeys) {
+    await tx.objectStore('phachSheets').delete(key);
   }
 
   const formKeys = await tx.objectStore('formRecords').index('by_exam').getAllKeys(examId);
@@ -275,6 +290,35 @@ export async function saveGradingSheet(sheet: GradingSheet): Promise<void> {
   await db.put('gradingSheets', sheet);
 }
 
+// Phach Sheets CRUD
+export async function getAllPhachSheets(): Promise<PhachSheet[]> {
+  const db = await getDb();
+  return db.getAll('phachSheets');
+}
+
+export async function getPhachSheetsByExam(examId: string): Promise<PhachSheet[]> {
+  const db = await getDb();
+  const list = await db.getAllFromIndex('phachSheets', 'by_exam', examId);
+  return list.map((s) => ({
+    ...s,
+    site: normalizeSiteValue(s.site) as ExamSite,
+  }));
+}
+
+export async function savePhachSheet(sheet: PhachSheet): Promise<void> {
+  const db = await getDb();
+  await db.put('phachSheets', sheet);
+}
+
+export async function savePhachSheetsBulk(sheets: PhachSheet[]): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction('phachSheets', 'readwrite');
+  for (const sheet of sheets) {
+    await tx.store.put(sheet);
+  }
+  await tx.done;
+}
+
 // Form Records CRUD
 export async function getAllFormRecords(): Promise<FormRecord[]> {
   const db = await getDb();
@@ -299,6 +343,7 @@ export async function createFullBackupPayload(examId?: string): Promise<BackupPa
     const students = await getStudentsByExam(examId);
     const submissionSheets = await getSubmissionSheetsByExam(examId);
     const gradingSheets = await getGradingSheetsByExam(examId);
+    const phachSheets = await getPhachSheetsByExam(examId);
     const formRecords = await getFormRecordsByExam(examId);
     return {
       version: 1,
@@ -308,17 +353,20 @@ export async function createFullBackupPayload(examId?: string): Promise<BackupPa
       students,
       submissionSheets,
       gradingSheets,
+      phachSheets,
       formRecords,
     };
   }
 
-  const [exams, students, submissionSheets, gradingSheets, formRecords] = await Promise.all([
-    db.getAll('exams'),
-    db.getAll('students'),
-    db.getAll('submissionSheets'),
-    db.getAll('gradingSheets'),
-    db.getAll('formRecords'),
-  ]);
+  const [exams, students, submissionSheets, gradingSheets, phachSheets, formRecords] =
+    await Promise.all([
+      db.getAll('exams'),
+      db.getAll('students'),
+      db.getAll('submissionSheets'),
+      db.getAll('gradingSheets'),
+      db.getAll('phachSheets'),
+      db.getAll('formRecords'),
+    ]);
 
   return {
     version: 1,
@@ -328,6 +376,7 @@ export async function createFullBackupPayload(examId?: string): Promise<BackupPa
     students,
     submissionSheets,
     gradingSheets,
+    phachSheets,
     formRecords,
   };
 }
@@ -342,7 +391,7 @@ export async function restoreFromBackupPayload(
 
   const db = await getDb();
   const tx = db.transaction(
-    ['exams', 'students', 'submissionSheets', 'gradingSheets', 'formRecords'],
+    ['exams', 'students', 'submissionSheets', 'gradingSheets', 'phachSheets', 'formRecords'],
     'readwrite'
   );
 
@@ -351,6 +400,7 @@ export async function restoreFromBackupPayload(
     await tx.objectStore('students').clear();
     await tx.objectStore('submissionSheets').clear();
     await tx.objectStore('gradingSheets').clear();
+    await tx.objectStore('phachSheets').clear();
     await tx.objectStore('formRecords').clear();
   }
 
@@ -365,6 +415,9 @@ export async function restoreFromBackupPayload(
 
       const oldGradKeys = await tx.objectStore('gradingSheets').index('by_exam').getAllKeys(exam.id);
       for (const k of oldGradKeys) await tx.objectStore('gradingSheets').delete(k);
+
+      const oldPhachKeys = await tx.objectStore('phachSheets').index('by_exam').getAllKeys(exam.id);
+      for (const k of oldPhachKeys) await tx.objectStore('phachSheets').delete(k);
 
       const oldFormKeys = await tx.objectStore('formRecords').index('by_exam').getAllKeys(exam.id);
       for (const k of oldFormKeys) await tx.objectStore('formRecords').delete(k);
@@ -382,6 +435,10 @@ export async function restoreFromBackupPayload(
 
   for (const grad of payload.gradingSheets ?? []) {
     await tx.objectStore('gradingSheets').put(grad);
+  }
+
+  for (const phach of payload.phachSheets ?? []) {
+    await tx.objectStore('phachSheets').put(phach);
   }
 
   for (const form of payload.formRecords ?? []) {
