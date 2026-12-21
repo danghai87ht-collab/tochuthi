@@ -176,6 +176,8 @@ export interface PhachConfig {
 export interface PhachSheetEntry {
   studentId: string;
   phach: string;
+  score?: string;
+  scoreWords?: string;
   note: string;
 }
 
@@ -189,6 +191,9 @@ export interface PhachSheet {
   totalRecordedText: string;
   abnormalCountText: string;
   notes: string;
+  mergeRecordedText?: string;
+  mergeAbnormalText?: string;
+  mergeNotes?: string;
   entries: Record<string, PhachSheetEntry>;
   updatedAt: string;
 }
@@ -198,6 +203,7 @@ export type FormRecordType =
   | 'submission_sheet'
   | 'grading_sheet'
   | 'phach_sheet'
+  | 'merge_phach_sheet'
   | 'exam_minutes';
 
 export interface FormRecord {
@@ -219,6 +225,7 @@ export type NavSection =
   | 'submission'
   | 'grading'
   | 'phach'
+  | 'merge_phach'
   | 'minutes';
 
 export type PaperOrientation = 'portrait' | 'landscape';

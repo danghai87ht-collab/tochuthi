@@ -68,6 +68,7 @@ export function BundleExportModal({
   const [fontSize, setFontSize] = useState<ExportFontSize>(13);
   const [includeMinutes, setIncludeMinutes] = useState<boolean>(true);
   const [includePhach, setIncludePhach] = useState<boolean>(true);
+  const [includeMergePhach, setIncludeMergePhach] = useState<boolean>(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -94,6 +95,7 @@ export function BundleExportModal({
         fontSize,
         includeMinutes,
         includePhach,
+        includeMergePhach,
         phachSheets,
       });
 
@@ -219,6 +221,22 @@ export function BundleExportModal({
                 </label>
                 <span className="font-mono-num font-semibold text-slate-900">
                   {includePhach ? `${bundleSummary.gradingGroups.length} phiếu` : 'Bỏ qua'}
+                </span>
+              </li>
+              <li className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={includeMergePhach}
+                    onChange={(e) => setIncludeMergePhach(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded text-blue-900"
+                  />
+                  <span>
+                    <strong>06_Phieu_ghep_phach_nhap_diem/</strong> — Phiếu ghép phách &amp; nhập điểm (Khổ A4 ngang)
+                  </span>
+                </label>
+                <span className="font-mono-num font-semibold text-slate-900">
+                  {includeMergePhach ? `${bundleSummary.gradingGroups.length} phiếu` : 'Bỏ qua'}
                 </span>
               </li>
             </ul>

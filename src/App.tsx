@@ -3,6 +3,7 @@ import {
   Award,
   CalendarDays,
   CheckSquare,
+  ClipboardCheck,
   ClipboardList,
   DatabaseBackup,
   DoorOpen,
@@ -65,6 +66,7 @@ import { AttendanceListPage } from './components/AttendanceListPage';
 import { SubmissionSheetPage } from './components/SubmissionSheetPage';
 import { GradingSheetPage } from './components/GradingSheetPage';
 import { PhachSheetPage } from './components/PhachSheetPage';
+import { MergePhachPage } from './components/MergePhachPage';
 import { ExamMinutesPage } from './components/ExamMinutesPage';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { BundleExportModal } from './components/BundleExportModal';
@@ -81,6 +83,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ cl
   { id: 'submission', label: 'Phiếu thu bài', icon: FileCheck2 },
   { id: 'grading', label: 'Phiếu chấm bài', icon: Award },
   { id: 'phach', label: 'Phiếu ghi số phách', icon: FileDigit },
+  { id: 'merge_phach', label: 'Ghép phách & nhập điểm', icon: ClipboardCheck },
   { id: 'minutes', label: 'Bộ biên bản thi', icon: ScrollText },
 ];
 
@@ -737,6 +740,17 @@ export default function App() {
                   students={activeExamStudents}
                   phachSheets={phachSheets}
                   onSaveExam={handleSaveExam}
+                  onSavePhachSheet={handleSavePhachSheet}
+                  onSavePhachSheetsBulk={handleSavePhachSheetsBulk}
+                  onRecordForm={handleRecordForm}
+                />
+              )}
+
+              {nav === 'merge_phach' && (
+                <MergePhachPage
+                  exam={activeExam}
+                  students={activeExamStudents}
+                  phachSheets={phachSheets}
                   onSavePhachSheet={handleSavePhachSheet}
                   onSavePhachSheetsBulk={handleSavePhachSheetsBulk}
                   onRecordForm={handleRecordForm}

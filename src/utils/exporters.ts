@@ -40,6 +40,11 @@ import {
   collectAllPhachGroupsForExam,
   normalizePhachConfig,
 } from './phachExporters';
+import {
+  buildMergePhachDocxBlob,
+  buildMergePhachExcelBlob,
+  buildMergePhachPdfBlob,
+} from './mergePhachExporters';
 import { formatDateVN, sortStudentsBySbd } from './examAlgorithms';
 import {
   ALL_SITES,
@@ -3009,6 +3014,7 @@ export async function buildExamFormsArchiveZipBlob(
     fontSize?: ExportFontSize;
     includeMinutes?: boolean;
     includePhach?: boolean;
+    includeMergePhach?: boolean;
     phachSheets?: PhachSheet[];
   }
 ): Promise<{
@@ -3020,9 +3026,11 @@ export async function buildExamFormsArchiveZipBlob(
   const bundleData = collectAllExamFormGroups(exam, students);
   const includeMinutes = options?.includeMinutes ?? false;
   const includePhach = options?.includePhach ?? false;
+  const includeMergePhach = options?.includeMergePhach ?? false;
   if (
     !includeMinutes &&
     !includePhach &&
+    !includeMergePhach &&
     bundleData.attendanceGroups.length === 0 &&
     bundleData.submissionGroups.length === 0 &&
     bundleData.gradingGroups.length === 0
@@ -3194,6 +3202,35 @@ export async function buildExamFormsArchiveZipBlob(
     }
   }
 
+  if (includeMergePhach) {
+    const phachCfg = normalizePhachConfig(exam.phachConfig);
+    const phachGroups = collectAllPhachGroupsForExam(exam, students, options?.phachSheets ?? []);
+    if (phachGroups.length > 0) {
+      const dirMerge = zip.folder('06_Phieu_ghep_phach_nhap_diem')!;
+      if (includePdf) {
+        dirMerge.file(
+          `Phieu_ghep_phach_nhap_diem_${slug}.pdf`,
+          await buildMergePhachPdfBlob(exam, phachGroups, attendanceOpts, phachCfg)
+        );
+        fileCount += 1;
+      }
+      if (includeDocx) {
+        dirMerge.file(
+          `Phieu_ghep_phach_nhap_diem_${slug}.docx`,
+          await buildMergePhachDocxBlob(exam, phachGroups, attendanceOpts, phachCfg)
+        );
+        fileCount += 1;
+      }
+      if (includeXlsx) {
+        dirMerge.file(
+          `Phieu_ghep_phach_nhap_diem_${slug}.xlsx`,
+          await buildMergePhachExcelBlob(exam, phachGroups, attendanceOpts, phachCfg)
+        );
+        fileCount += 1;
+      }
+    }
+  }
+
   const blob = await zip.generateAsync({
     type: 'blob',
     compression: 'DEFLATE',
@@ -3214,6 +3251,7 @@ export async function exportExamFormsArchiveZip(
     fontSize?: ExportFontSize;
     includeMinutes?: boolean;
     includePhach?: boolean;
+    includeMergePhach?: boolean;
     phachSheets?: PhachSheet[];
   }
 ): Promise<{

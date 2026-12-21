@@ -172,6 +172,7 @@ export function generatePhachSheetsForGroups(
       sorted.forEach((stu, idx) => {
         const prev = baseSheet.entries[stu.id];
         entries[stu.id] = {
+          ...(prev ?? {}),
           studentId: stu.id,
           phach: assignedCodes[idx],
           note: prev?.note ?? '',
@@ -200,6 +201,7 @@ export function generatePhachSheetsForGroups(
     sorted.forEach((stu) => {
       const prev = baseSheet.entries[stu.id];
       entries[stu.id] = {
+        ...(prev ?? {}),
         studentId: stu.id,
         phach: codePool[cursor++] ?? '',
         note: prev?.note ?? '',
@@ -239,6 +241,7 @@ export function resolvePhachGroupsWithDefaults(
       const fallbackCode = formatPhachCode(cursor, cfg);
       cursor += cfg.step;
       entries[stu.id] = {
+        ...(savedEntry ?? {}),
         studentId: stu.id,
         phach: cfg.leaveBlank
           ? ''

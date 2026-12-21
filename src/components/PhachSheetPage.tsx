@@ -338,6 +338,7 @@ export function PhachSheetPage({
         const entries = { ...prev.entries };
         for (const stu of group.students) {
           entries[stu.id] = {
+            ...(entries[stu.id] ?? {}),
             studentId: stu.id,
             phach: '',
             note: entries[stu.id]?.note ?? '',
