@@ -716,10 +716,11 @@ export async function exportPhachSheetsDocx(
   exam: Exam,
   groups: PhachExportGroup[],
   options: ExportOptions,
-  config: PhachConfig
+  config: PhachConfig,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildPhachSheetsDocxBlob(exam, groups, options, config);
-  saveAs(blob, `Phieu_ghi_so_phach_${sanitizeFileName(exam.name)}.docx`);
+  saveAs(blob, `Phieu_ghi_so_phach_${sanitizeFileName(exam.name)}${fileSuffix}.docx`);
 }
 
 // ============================================================================
@@ -934,10 +935,11 @@ export async function exportPhachSheetsExcel(
   exam: Exam,
   groups: PhachExportGroup[],
   options: ExportOptions,
-  config: PhachConfig
+  config: PhachConfig,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildPhachSheetsExcelBlob(exam, groups, options, config);
-  saveAs(blob, `Phieu_ghi_so_phach_${sanitizeFileName(exam.name)}.xlsx`);
+  saveAs(blob, `Phieu_ghi_so_phach_${sanitizeFileName(exam.name)}${fileSuffix}.xlsx`);
 }
 
 // ============================================================================
@@ -1137,8 +1139,9 @@ export async function exportPhachSheetsPdf(
   exam: Exam,
   groups: PhachExportGroup[],
   options: ExportOptions,
-  config: PhachConfig
+  config: PhachConfig,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildPhachSheetsPdfBlob(exam, groups, options, config);
-  saveAs(blob, `Phieu_ghi_so_phach_${sanitizeFileName(exam.name)}.pdf`);
+  saveAs(blob, `Phieu_ghi_so_phach_${sanitizeFileName(exam.name)}${fileSuffix}.pdf`);
 }

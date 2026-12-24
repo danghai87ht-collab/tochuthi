@@ -659,10 +659,11 @@ export async function exportMergePhachDocx(
   groups: PhachExportGroup[],
   options: ExportOptions,
   config: PhachConfig,
-  settings?: MergePhachExportSettings
+  settings?: MergePhachExportSettings,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildMergePhachDocxBlob(exam, groups, options, config, settings);
-  saveAs(blob, `Phieu_ghep_phach_nhap_diem_${sanitizeFileName(exam.name)}.docx`);
+  saveAs(blob, `Phieu_ghep_phach_nhap_diem_${sanitizeFileName(exam.name)}${fileSuffix}.docx`);
 }
 
 // ============================================================================
@@ -910,10 +911,11 @@ export async function exportMergePhachExcel(
   groups: PhachExportGroup[],
   options: ExportOptions,
   config: PhachConfig,
-  settings?: MergePhachExportSettings
+  settings?: MergePhachExportSettings,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildMergePhachExcelBlob(exam, groups, options, config, settings);
-  saveAs(blob, `Phieu_ghep_phach_nhap_diem_${sanitizeFileName(exam.name)}.xlsx`);
+  saveAs(blob, `Phieu_ghep_phach_nhap_diem_${sanitizeFileName(exam.name)}${fileSuffix}.xlsx`);
 }
 
 // ============================================================================
@@ -1137,8 +1139,9 @@ export async function exportMergePhachPdf(
   groups: PhachExportGroup[],
   options: ExportOptions,
   config: PhachConfig,
-  settings?: MergePhachExportSettings
+  settings?: MergePhachExportSettings,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildMergePhachPdfBlob(exam, groups, options, config, settings);
-  saveAs(blob, `Phieu_ghep_phach_nhap_diem_${sanitizeFileName(exam.name)}.pdf`);
+  saveAs(blob, `Phieu_ghep_phach_nhap_diem_${sanitizeFileName(exam.name)}${fileSuffix}.pdf`);
 }

@@ -12,7 +12,9 @@ import {
   collectAllExamFormGroups,
   exportExamFormsArchiveZip,
   type ArchiveFormatChoice,
+  type ArchiveSiteExportMode,
 } from '../utils/exporters';
+import { SITE_MAIN, SITE_YEN_SON } from '../utils/examDefaults';
 import {
   ATTACHED_MINUTES_DOCUMENTS,
   EXAM_MINUTES_TEMPLATES,
@@ -65,6 +67,8 @@ export function BundleExportModal({
   onNotify,
 }: BundleExportModalProps) {
   const [formatChoice, setFormatChoice] = useState<ArchiveFormatChoice>('all');
+  const [siteExportMode, setSiteExportMode] =
+    useState<ArchiveSiteExportMode>('PER_SITE_FOLDERS');
   const [fontSize, setFontSize] = useState<ExportFontSize>(13);
   const [includeMinutes, setIncludeMinutes] = useState<boolean>(true);
   const [includePhach, setIncludePhach] = useState<boolean>(true);
@@ -77,13 +81,67 @@ export function BundleExportModal({
     return collectAllExamFormGroups(exam, students);
   }, [exam, students, open]);
 
-  if (!open || !exam || !bundleSummary) return null;
+  const siteStats = useMemo(() => {
+    if (!bundleSummary) return null;
+    const countFor = (site: string) => ({
+      attendance: bundleSummary.attendanceGroups.filter((g) => g.siteName === site).length,
+      submission: bundleSummary.submissionGroups.filter((g) => g.siteName === site).length,
+      grading: bundleSummary.gradingGroups.filter((g) => g.siteName === site).length,
+    });
+    return {
+      main: countFor(SITE_MAIN),
+      yenSon: countFor(SITE_YEN_SON),
+    };
+  }, [bundleSummary]);
+
+  if (!open || !exam || !bundleSummary || !siteStats) return null;
+
+  const isSingleSite = siteExportMode === SITE_MAIN || siteExportMode === SITE_YEN_SON;
+  const visibleAttendanceCount =
+    siteExportMode === SITE_MAIN
+      ? siteStats.main.attendance
+      : siteExportMode === SITE_YEN_SON
+        ? siteStats.yenSon.attendance
+        : bundleSummary.attendanceGroups.length;
+  const visibleSubmissionCount =
+    siteExportMode === SITE_MAIN
+      ? siteStats.main.submission
+      : siteExportMode === SITE_YEN_SON
+        ? siteStats.yenSon.submission
+        : bundleSummary.submissionGroups.length;
+  const visibleGradingCount =
+    siteExportMode === SITE_MAIN
+      ? siteStats.main.grading
+      : siteExportMode === SITE_YEN_SON
+        ? siteStats.yenSon.grading
+        : bundleSummary.gradingGroups.length;
 
   const hasStudentForms =
-    bundleSummary.attendanceGroups.length > 0 ||
-    bundleSummary.submissionGroups.length > 0 ||
-    bundleSummary.gradingGroups.length > 0;
+    visibleAttendanceCount > 0 || visibleSubmissionCount > 0 || visibleGradingCount > 0;
   const hasData = hasStudentForms || includeMinutes;
+
+  const siteModeOptions: { value: ArchiveSiteExportMode; label: string; desc: string }[] = [
+    {
+      value: 'PER_SITE_FOLDERS',
+      label: 'Tách riêng từng điểm thi (mỗi điểm 1 thư mục riêng)',
+      desc: `${SITE_MAIN}: ${siteStats.main.attendance} phòng · ${SITE_YEN_SON}: ${siteStats.yenSon.attendance} phòng (tất cả môn thi).`,
+    },
+    {
+      value: SITE_MAIN,
+      label: `Chỉ xuất ${SITE_MAIN} (tất cả môn thi)`,
+      desc: `Gồm ${siteStats.main.attendance} phòng danh sách, ${siteStats.main.submission} phiếu thu bài, ${siteStats.main.grading} phiếu chấm/phách.`,
+    },
+    {
+      value: SITE_YEN_SON,
+      label: `Chỉ xuất ${SITE_YEN_SON} (tất cả môn thi)`,
+      desc: `Gồm ${siteStats.yenSon.attendance} phòng danh sách, ${siteStats.yenSon.submission} phiếu thu bài, ${siteStats.yenSon.grading} phiếu chấm/phách.`,
+    },
+    {
+      value: 'MERGED_ALL',
+      label: 'Gộp chung cả hai điểm thi (cấu trúc cũ)',
+      desc: `Gồm toàn bộ ${bundleSummary.attendanceGroups.length} phòng/nhóm trong cùng một bộ thư mục.`,
+    },
+  ];
 
   const handleDownloadArchive = async () => {
     setBusy(true);
@@ -97,6 +155,7 @@ export function BundleExportModal({
         includePhach,
         includeMergePhach,
         phachSheets,
+        siteExportMode,
       });
 
       const recordedFormat: FormRecord['format'] =
@@ -150,10 +209,48 @@ export function BundleExportModal({
         </div>
 
         <div className="mt-4 space-y-4">
-          {/* 3-folder overview */}
+          {/* Site export mode selector */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-2">
+              Điểm thi xuất hồ sơ (tất cả môn thi)
+            </label>
+            <div className="space-y-2">
+              {siteModeOptions.map((opt) => (
+                <label
+                  key={opt.value}
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2 text-xs transition-colors ${
+                    siteExportMode === opt.value
+                      ? 'border-blue-900 bg-blue-50/50'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="archiveSiteMode"
+                    value={opt.value}
+                    checked={siteExportMode === opt.value}
+                    onChange={() => setSiteExportMode(opt.value)}
+                    className="mt-0.5 h-3.5 w-3.5 text-blue-900"
+                  />
+                  <div>
+                    <div className="font-medium text-slate-900">{opt.label}</div>
+                    <div className="text-[11px] text-slate-500">{opt.desc}</div>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {/* Folder overview */}
           <div className="rounded-md border border-slate-200 bg-slate-50 p-3.5 text-xs">
             <div className="font-semibold text-slate-800 mb-2">
-              Thành phần bên trong gói nén:
+              Thành phần bên trong gói nén
+              {siteExportMode === 'PER_SITE_FOLDERS'
+                ? ' (trong từng thư mục điểm thi)'
+                : isSingleSite
+                  ? ` (${siteExportMode})`
+                  : ''}
+              :
             </div>
             <ul className="space-y-1.5 text-slate-700">
               <li className="flex items-center justify-between gap-2">
@@ -164,7 +261,7 @@ export function BundleExportModal({
                   </span>
                 </span>
                 <span className="font-mono-num font-semibold text-slate-900">
-                  {bundleSummary.attendanceGroups.length} phòng/nhóm
+                  {visibleAttendanceCount} phòng/nhóm
                 </span>
               </li>
               <li className="flex items-center justify-between gap-2">
@@ -175,7 +272,7 @@ export function BundleExportModal({
                   </span>
                 </span>
                 <span className="font-mono-num font-semibold text-slate-900">
-                  {bundleSummary.submissionGroups.length} phiếu
+                  {visibleSubmissionCount} phiếu
                 </span>
               </li>
               <li className="flex items-center justify-between gap-2">
@@ -186,7 +283,7 @@ export function BundleExportModal({
                   </span>
                 </span>
                 <span className="font-mono-num font-semibold text-slate-900">
-                  {bundleSummary.gradingGroups.length} phiếu
+                  {visibleGradingCount} phiếu
                 </span>
               </li>
               <li className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
@@ -220,7 +317,7 @@ export function BundleExportModal({
                   </span>
                 </label>
                 <span className="font-mono-num font-semibold text-slate-900">
-                  {includePhach ? `${bundleSummary.gradingGroups.length} phiếu` : 'Bỏ qua'}
+                  {includePhach ? `${visibleGradingCount} phiếu` : 'Bỏ qua'}
                 </span>
               </li>
               <li className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
@@ -236,7 +333,7 @@ export function BundleExportModal({
                   </span>
                 </label>
                 <span className="font-mono-num font-semibold text-slate-900">
-                  {includeMergePhach ? `${bundleSummary.gradingGroups.length} phiếu` : 'Bỏ qua'}
+                  {includeMergePhach ? `${visibleGradingCount} phiếu` : 'Bỏ qua'}
                 </span>
               </li>
             </ul>

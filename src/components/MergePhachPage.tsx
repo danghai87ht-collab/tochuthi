@@ -40,6 +40,7 @@ import {
 } from '../utils/mergePhachExporters';
 import { ExportToolbar } from './ExportToolbar';
 import { DottedLine } from './DottedLine';
+import { shortSiteCode } from '../utils/exportPrimitives';
 
 interface MergePhachPageProps {
   exam: Exam | null;
@@ -73,7 +74,11 @@ export function MergePhachPage({
   const [selectedSite, setSelectedSite] = useState<ExamSite>(SITE_MAIN);
   const [scopeId, setScopeId] = useState<string>('ALL');
   const [exportScope, setExportScope] = useState<
-    'CURRENT' | 'ALL_ROOMS_SITE' | 'ALL_SITES_SUBJECT' | 'WHOLE_EXAM'
+    | 'CURRENT'
+    | 'ALL_ROOMS_SITE'
+    | 'ALL_SUBJECTS_CURRENT_SITE'
+    | 'ALL_SITES_SUBJECT'
+    | 'WHOLE_EXAM'
   >('ALL_ROOMS_SITE');
   const [exportOptions, setExportOptions] = useState<ExportOptions>({
     orientation: 'landscape',
@@ -220,6 +225,16 @@ export function MergePhachPage({
 
     if (exportScope === 'ALL_ROOMS_SITE') {
       return buildSiteGroups(selectedSchedule, selectedSite);
+    }
+
+    if (exportScope === 'ALL_SUBJECTS_CURRENT_SITE') {
+      const groups: PhachExportGroup[] = [];
+      for (const sched of subjects) {
+        if (sched.sites.includes(selectedSite)) {
+          groups.push(...buildSiteGroups(sched, selectedSite));
+        }
+      }
+      return groups;
     }
 
     if (exportScope === 'ALL_SITES_SUBJECT') {
@@ -432,6 +447,12 @@ export function MergePhachPage({
   };
 
   const exportSettings = { sortMode, leaveScoresBlank };
+  const isSingleSiteScope =
+    exportScope === 'CURRENT' ||
+    exportScope === 'ALL_ROOMS_SITE' ||
+    exportScope === 'ALL_SUBJECTS_CURRENT_SITE';
+  const siteFileSuffix = isSingleSiteScope ? `_${shortSiteCode(selectedSite)}` : '';
+  const recordScopeLabel = isSingleSiteScope ? ` - ${selectedSite}` : '';
 
   const handleExportWord = async () => {
     setBusyFormat('docx');
@@ -441,11 +462,12 @@ export function MergePhachPage({
         liveExportGroups,
         exportOptions,
         phachConfig,
-        exportSettings
+        exportSettings,
+        siteFileSuffix
       );
       await onRecordForm(
         'merge_phach_sheet',
-        `Xuất phiếu ghép phách & nhập điểm (${liveExportGroups.length} phiếu)`,
+        `Xuất phiếu ghép phách & nhập điểm (${liveExportGroups.length} phiếu${recordScopeLabel})`,
         'docx'
       );
     } finally {
@@ -461,11 +483,12 @@ export function MergePhachPage({
         liveExportGroups,
         exportOptions,
         phachConfig,
-        exportSettings
+        exportSettings,
+        siteFileSuffix
       );
       await onRecordForm(
         'merge_phach_sheet',
-        `Xuất phiếu ghép phách & nhập điểm (${liveExportGroups.length} phiếu)`,
+        `Xuất phiếu ghép phách & nhập điểm (${liveExportGroups.length} phiếu${recordScopeLabel})`,
         'xlsx'
       );
     } finally {
@@ -481,11 +504,12 @@ export function MergePhachPage({
         liveExportGroups,
         exportOptions,
         phachConfig,
-        exportSettings
+        exportSettings,
+        siteFileSuffix
       );
       await onRecordForm(
         'merge_phach_sheet',
-        `Xuất phiếu ghép phách & nhập điểm (${liveExportGroups.length} phiếu)`,
+        `Xuất phiếu ghép phách & nhập điểm (${liveExportGroups.length} phiếu${recordScopeLabel})`,
         'pdf'
       );
     } finally {
@@ -496,7 +520,7 @@ export function MergePhachPage({
   const handlePrint = async () => {
     await onRecordForm(
       'merge_phach_sheet',
-      `In phiếu ghép phách & nhập điểm (${liveExportGroups.length} phiếu)`,
+      `In phiếu ghép phách & nhập điểm (${liveExportGroups.length} phiếu${recordScopeLabel})`,
       'print'
     );
     setTimeout(() => window.print(), 100);
@@ -605,6 +629,7 @@ export function MergePhachPage({
                   e.target.value as
                     | 'CURRENT'
                     | 'ALL_ROOMS_SITE'
+                    | 'ALL_SUBJECTS_CURRENT_SITE'
                     | 'ALL_SITES_SUBJECT'
                     | 'WHOLE_EXAM'
                 )
@@ -613,6 +638,9 @@ export function MergePhachPage({
             >
               <option value="CURRENT">Theo phạm vi đang chọn</option>
               <option value="ALL_ROOMS_SITE">Từng phòng tại {selectedSite}</option>
+              <option value="ALL_SUBJECTS_CURRENT_SITE">
+                Tất cả môn thi tại {selectedSite}
+              </option>
               <option value="ALL_SITES_SUBJECT">
                 Cả hai điểm thi (môn {selectedSchedule?.subjectName})
               </option>

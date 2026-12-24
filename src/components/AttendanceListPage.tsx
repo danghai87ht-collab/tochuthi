@@ -4,6 +4,7 @@ import type { Exam, ExamSite, ExportOptions, FormRecord, Student } from '../type
 import { formatDateVN, sortStudentsBySbd } from '../utils/examAlgorithms';
 import {
   ALL_SITES,
+  formatExamSubjectsList,
   formatScheduleSubjectLabel,
   getPlanKey,
   getStudentsForScheduleAndSite,
@@ -12,6 +13,7 @@ import {
   SITE_MAIN,
   SITE_YEN_SON,
 } from '../utils/examDefaults';
+import { shortSiteCode } from '../utils/exportPrimitives';
 import {
   exportAttendanceListDocx,
   exportAttendanceListExcel,
@@ -234,14 +236,16 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
   }
 
   const totalDisplayedStudents = exportGroups.reduce((sum, g) => sum + g.students.length, 0);
+  const allExamSubjectsText = formatExamSubjectsList(normalizedExam);
+  const siteFileSuffix = siteFilter !== 'ALL_SITES' ? `_${shortSiteCode(siteFilter)}` : '';
 
   const handleExportWord = async () => {
     setBusyFormat('docx');
     try {
-      await exportAttendanceListDocx(normalizedExam, exportGroups, exportOptions);
+      await exportAttendanceListDocx(normalizedExam, exportGroups, exportOptions, siteFileSuffix);
       await onRecordForm(
         'attendance_list',
-        `Danh sách dự thi (${exportGroups.length} phòng/nhóm)`,
+        `Danh sách dự thi (${exportGroups.length} phòng/nhóm${siteFilter !== 'ALL_SITES' ? ` · ${siteFilter}` : ''})`,
         'docx'
       );
     } finally {
@@ -252,10 +256,10 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
   const handleExportExcel = async () => {
     setBusyFormat('xlsx');
     try {
-      await exportAttendanceListExcel(normalizedExam, exportGroups, exportOptions);
+      await exportAttendanceListExcel(normalizedExam, exportGroups, exportOptions, siteFileSuffix);
       await onRecordForm(
         'attendance_list',
-        `Danh sách dự thi (${exportGroups.length} phòng/nhóm)`,
+        `Danh sách dự thi (${exportGroups.length} phòng/nhóm${siteFilter !== 'ALL_SITES' ? ` · ${siteFilter}` : ''})`,
         'xlsx'
       );
     } finally {
@@ -266,10 +270,10 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
   const handleExportPdf = async () => {
     setBusyFormat('pdf');
     try {
-      await exportAttendanceListPdf(normalizedExam, exportGroups, exportOptions);
+      await exportAttendanceListPdf(normalizedExam, exportGroups, exportOptions, siteFileSuffix);
       await onRecordForm(
         'attendance_list',
-        `Danh sách dự thi (${exportGroups.length} phòng/nhóm)`,
+        `Danh sách dự thi (${exportGroups.length} phòng/nhóm${siteFilter !== 'ALL_SITES' ? ` · ${siteFilter}` : ''})`,
         'pdf'
       );
     } finally {
@@ -467,23 +471,20 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
                 <div className="col-span-7 text-center font-bold leading-snug">
                   <div className="text-[1.08em]">DANH SÁCH HỌC SINH DỰ THI</div>
                   <div>KỲ THI {normalizedExam.name}</div>
-                  <div className="mt-4">
-                    Môn thi: {group.subjectName}
-                    <span className="inline-block w-10" />
-                    Phòng thi số: {group.roomLabel}
-                  </div>
+                  <div className="mt-4">Phòng thi số: {group.roomLabel}</div>
                 </div>
               </div>
 
               <table className="mt-4 w-full text-[0.94em]">
                 <thead>
                   <tr className="bg-white text-center font-bold">
-                    <th className="w-12 px-2 py-2">TT</th>
-                    <th className="w-28 px-2 py-2">Số báo danh</th>
-                    <th className="px-3 py-2">Họ và tên thí sinh</th>
-                    <th className="w-36 px-2 py-2">Ngày tháng năm sinh</th>
-                    <th className="w-44 px-2 py-2">Lớp</th>
-                    <th className="w-28 px-2 py-2">Ghi chú</th>
+                    <th className="w-[5%] px-2 py-2">TT</th>
+                    <th className="w-[11%] px-2 py-2">Số báo danh</th>
+                    <th className="w-[24%] px-3 py-2">Họ và tên thí sinh</th>
+                    <th className="w-[13%] px-2 py-2">Ngày tháng năm sinh</th>
+                    <th className="w-[12%] px-2 py-2">Lớp</th>
+                    <th className="w-[23%] px-2 py-2">Môn thi</th>
+                    <th className="w-[12%] px-2 py-2">Ghi chú</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -496,6 +497,7 @@ export function AttendanceListPage({ exam, students, onRecordForm }: AttendanceL
                       <td className="px-2 py-1.5 text-center">
                         {stu.className ? `Lớp ${stu.className}` : stu.school || ''}
                       </td>
+                      <td className="px-2 py-1.5 text-left">{allExamSubjectsText}</td>
                       <td className="px-2 py-1.5 text-left">{stu.note || ''}</td>
                     </tr>
                   ))}

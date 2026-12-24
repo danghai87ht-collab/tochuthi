@@ -48,11 +48,13 @@ import {
 import { formatDateVN, sortStudentsBySbd } from './examAlgorithms';
 import {
   ALL_SITES,
+  formatExamSubjectsList,
   getPlanKey,
   getStudentsForScheduleAndSite,
   normalizeExam,
   normalizeSessionLabel,
   SITE_MAIN,
+  SITE_YEN_SON,
 } from './examDefaults';
 import {
   ATTACHED_MINUTES_DOCUMENTS,
@@ -637,7 +639,8 @@ export async function buildAttendanceListDocxBlob(
     throw new Error('Không có danh sách thí sinh dự thi để xuất tệp Word.');
   }
   const basePt = options.fontSize;
-  const weights = [0.06, 0.12, 0.3, 0.16, 0.22, 0.14];
+  const allSubjectsText = formatExamSubjectsList(exam);
+  const weights = [0.05, 0.11, 0.24, 0.13, 0.12, 0.23, 0.12];
 
   const sections = groups.map((group) => {
     const sorted = sortStudentsBySbd(group.students);
@@ -647,6 +650,7 @@ export async function buildAttendanceListDocxBlob(
       s.fullName,
       s.dob,
       s.className ? `Lớp ${s.className}` : s.school || '',
+      allSubjectsText,
       s.note || '',
     ]);
 
@@ -655,7 +659,7 @@ export async function buildAttendanceListDocxBlob(
       baseFontPt: basePt,
       colWeights: weights,
       headerRowTexts: [
-        ['TT', 'Số báo danh', 'Họ và tên thí sinh', 'Ngày tháng năm sinh', 'Lớp', 'Ghi chú'],
+        ['TT', 'Số báo danh', 'Họ và tên thí sinh', 'Ngày tháng năm sinh', 'Lớp', 'Môn thi', 'Ghi chú'],
       ],
       dataRowTexts,
       extraFixedBlocksAtScale1Dxa: 2300,
@@ -707,7 +711,14 @@ export async function buildAttendanceListDocxBlob(
           padH: fit.cellPadH,
           lineSpacingDxa: fit.lineSpacingDxa,
         }),
-        makeDocxCell('Ghi chú', colWidths[5], fit.bodyPt, {
+        makeDocxCell('Môn thi', colWidths[5], fit.bodyPt, {
+          bold: true,
+          align: AlignmentType.CENTER,
+          padV: fit.cellPadV,
+          padH: fit.cellPadH,
+          lineSpacingDxa: fit.lineSpacingDxa,
+        }),
+        makeDocxCell('Ghi chú', colWidths[6], fit.bodyPt, {
           bold: true,
           align: AlignmentType.CENTER,
           padV: fit.cellPadV,
@@ -751,7 +762,13 @@ export async function buildAttendanceListDocxBlob(
             padH: fit.cellPadH,
             lineSpacingDxa: fit.lineSpacingDxa,
           }),
-          makeDocxCell(s.note || '', colWidths[5], fit.bodyPt, {
+          makeDocxCell(allSubjectsText, colWidths[5], fit.bodyPt, {
+            align: AlignmentType.LEFT,
+            padV: fit.cellPadV,
+            padH: fit.cellPadH,
+            lineSpacingDxa: fit.lineSpacingDxa,
+          }),
+          makeDocxCell(s.note || '', colWidths[6], fit.bodyPt, {
             align: AlignmentType.LEFT,
             padV: fit.cellPadV,
             padH: fit.cellPadH,
@@ -817,11 +834,7 @@ export async function buildAttendanceListDocxBlob(
                   alignment: AlignmentType.CENTER,
                   spacing: { before: 0, after: 0 },
                   children: [
-                    makeRun(
-                      `Môn thi: ${group.subjectName}          Phòng thi số: ${group.roomLabel}`,
-                      fit.hdrPt,
-                      { bold: true }
-                    ),
+                    makeRun(`Phòng thi số: ${group.roomLabel}`, fit.hdrPt, { bold: true }),
                   ],
                 }),
               ],
@@ -910,10 +923,11 @@ export async function buildAttendanceListDocxBlob(
 export async function exportAttendanceListDocx(
   exam: Exam,
   groups: AttendanceExportRoomGroup[],
-  options: ExportOptions
+  options: ExportOptions,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildAttendanceListDocxBlob(exam, groups, options);
-  saveAs(blob, `Danh_sach_du_thi_${sanitizeFileName(exam.name)}.docx`);
+  saveAs(blob, `Danh_sach_du_thi_${sanitizeFileName(exam.name)}${fileSuffix}.docx`);
 }
 
 export async function buildAttendanceListExcelBlob(
@@ -927,6 +941,7 @@ export async function buildAttendanceListExcelBlob(
   const wb = new ExcelJS.Workbook();
   const usedSheetNames = new Set<string>();
   const fontSize = options.fontSize;
+  const allSubjectsText = formatExamSubjectsList(exam);
 
   groups.forEach((group, gIdx) => {
     const rawSheetLabel = `${shortSiteCode(group.siteName)}_${group.subjectName.slice(0, 8)}_${group.roomLabel}`;
@@ -946,9 +961,10 @@ export async function buildAttendanceListExcelBlob(
     ws.columns = [
       { width: 6 },
       { width: 14 },
-      { width: 32 },
-      { width: 18 },
-      { width: 24 },
+      { width: 28 },
+      { width: 16 },
+      { width: 16 },
+      { width: 28 },
       { width: 16 },
     ];
 
@@ -957,7 +973,7 @@ export async function buildAttendanceListExcelBlob(
     ws.getCell('A1').font = { name: 'Times New Roman', size: fontSize, bold: true };
     ws.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
 
-    ws.mergeCells('D1:F1');
+    ws.mergeCells('D1:G1');
     ws.getCell('D1').value = 'DANH SÁCH HỌC SINH DỰ THI';
     ws.getCell('D1').font = { name: 'Times New Roman', size: fontSize + 1, bold: true };
     ws.getCell('D1').alignment = { horizontal: 'center', vertical: 'middle' };
@@ -967,7 +983,7 @@ export async function buildAttendanceListExcelBlob(
     ws.getCell('A2').font = { name: 'Times New Roman', size: fontSize, bold: true };
     ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
 
-    ws.mergeCells('D2:F2');
+    ws.mergeCells('D2:G2');
     ws.getCell('D2').value = `KỲ THI ${exam.name}`;
     ws.getCell('D2').font = { name: 'Times New Roman', size: fontSize, bold: true };
     ws.getCell('D2').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
@@ -977,8 +993,8 @@ export async function buildAttendanceListExcelBlob(
     ws.getCell('A3').font = { name: 'Times New Roman', size: fontSize, bold: true };
     ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
 
-    ws.mergeCells('D4:F4');
-    ws.getCell('D4').value = `Môn thi: ${group.subjectName}          Phòng thi số: ${group.roomLabel}`;
+    ws.mergeCells('D4:G4');
+    ws.getCell('D4').value = `Phòng thi số: ${group.roomLabel}`;
     ws.getCell('D4').font = { name: 'Times New Roman', size: fontSize, bold: true };
     ws.getCell('D4').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
 
@@ -989,6 +1005,7 @@ export async function buildAttendanceListExcelBlob(
       'Họ và tên thí sinh',
       'Ngày tháng năm sinh',
       'Lớp',
+      'Môn thi',
       'Ghi chú',
     ];
     headerRow.font = { name: 'Times New Roman', size: fontSize, bold: true };
@@ -1011,10 +1028,11 @@ export async function buildAttendanceListExcelBlob(
         s.fullName,
         s.dob,
         s.className ? `Lớp ${s.className}` : s.school || '',
+        allSubjectsText,
         s.note || '',
       ]);
       row.font = { name: 'Times New Roman', size: fontSize };
-      row.height = 22;
+      row.height = 24;
       row.eachCell((cell, colNumber) => {
         cell.border = {
           top: { style: 'thin' },
@@ -1024,7 +1042,7 @@ export async function buildAttendanceListExcelBlob(
         };
         cell.alignment = {
           vertical: 'middle',
-          horizontal: colNumber === 3 || colNumber === 6 ? 'left' : 'center',
+          horizontal: colNumber === 3 || colNumber === 6 || colNumber === 7 ? 'left' : 'center',
           wrapText: true,
         };
       });
@@ -1036,13 +1054,13 @@ export async function buildAttendanceListExcelBlob(
     ws.getCell(`A${footerRow1}`).font = { name: 'Times New Roman', size: fontSize };
     ws.getCell(`A${footerRow1}`).alignment = { horizontal: 'left' };
 
-    ws.mergeCells(`D${footerRow1}:F${footerRow1}`);
+    ws.mergeCells(`D${footerRow1}:G${footerRow1}`);
     ws.getCell(`D${footerRow1}`).value = 'Ba Vì, ngày ...... tháng ...... năm ......';
     ws.getCell(`D${footerRow1}`).font = { name: 'Times New Roman', size: fontSize, italic: true };
     ws.getCell(`D${footerRow1}`).alignment = { horizontal: 'center' };
 
     const footerRow2 = footerRow1 + 1;
-    ws.mergeCells(`D${footerRow2}:F${footerRow2}`);
+    ws.mergeCells(`D${footerRow2}:G${footerRow2}`);
     ws.getCell(`D${footerRow2}`).value = 'TRƯỞNG BAN COI THI';
     ws.getCell(`D${footerRow2}`).font = { name: 'Times New Roman', size: fontSize, bold: true };
     ws.getCell(`D${footerRow2}`).alignment = { horizontal: 'center' };
@@ -1057,10 +1075,11 @@ export async function buildAttendanceListExcelBlob(
 export async function exportAttendanceListExcel(
   exam: Exam,
   groups: AttendanceExportRoomGroup[],
-  options: ExportOptions
+  options: ExportOptions,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildAttendanceListExcelBlob(exam, groups, options);
-  saveAs(blob, `Danh_sach_du_thi_${sanitizeFileName(exam.name)}.xlsx`);
+  saveAs(blob, `Danh_sach_du_thi_${sanitizeFileName(exam.name)}${fileSuffix}.xlsx`);
 }
 
 export async function buildAttendanceListPdfBlob(
@@ -1076,6 +1095,7 @@ export async function buildAttendanceListPdfBlob(
     createVietnamesePdf(options.orientation),
   ]);
   const fontSize = options.fontSize;
+  const allSubjectsText = formatExamSubjectsList(exam);
 
   groups.forEach((group, gIdx) => {
     const sorted = sortStudentsBySbd(group.students);
@@ -1152,7 +1172,7 @@ export async function buildAttendanceListPdfBlob(
       rightY += Math.max(1, 2.2 * scale);
       rightY = drawWrappedCenterLines(
         targetDoc,
-        [`Môn thi: ${group.subjectName}     Phòng thi số: ${group.roomLabel}`],
+        [`Phòng thi số: ${group.roomLabel}`],
         rightCenterX,
         rightY,
         rightMaxW,
@@ -1171,6 +1191,7 @@ export async function buildAttendanceListPdfBlob(
             'Họ và tên thí sinh',
             'Ngày tháng năm sinh',
             'Lớp',
+            'Môn thi',
             'Ghi chú',
           ],
         ],
@@ -1180,6 +1201,7 @@ export async function buildAttendanceListPdfBlob(
           s.fullName,
           s.dob,
           s.className ? `Lớp ${s.className}` : s.school || '',
+          allSubjectsText,
           s.note || '',
         ]),
         theme: 'grid',
@@ -1199,12 +1221,13 @@ export async function buildAttendanceListPdfBlob(
           halign: 'center',
         },
         columnStyles: {
-          0: { cellWidth: contentW * 0.06, halign: 'center' },
-          1: { cellWidth: contentW * 0.12, halign: 'center' },
-          2: { cellWidth: contentW * 0.3, halign: 'left' },
-          3: { cellWidth: contentW * 0.16, halign: 'center' },
-          4: { cellWidth: contentW * 0.22, halign: 'center' },
-          5: { cellWidth: contentW * 0.14, halign: 'left' },
+          0: { cellWidth: contentW * 0.05, halign: 'center' },
+          1: { cellWidth: contentW * 0.11, halign: 'center' },
+          2: { cellWidth: contentW * 0.24, halign: 'left' },
+          3: { cellWidth: contentW * 0.13, halign: 'center' },
+          4: { cellWidth: contentW * 0.12, halign: 'center' },
+          5: { cellWidth: contentW * 0.23, halign: 'left' },
+          6: { cellWidth: contentW * 0.12, halign: 'left' },
         },
         rowPageBreak: 'avoid',
       });
@@ -1241,10 +1264,11 @@ export async function buildAttendanceListPdfBlob(
 export async function exportAttendanceListPdf(
   exam: Exam,
   groups: AttendanceExportRoomGroup[],
-  options: ExportOptions
+  options: ExportOptions,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildAttendanceListPdfBlob(exam, groups, options);
-  saveAs(blob, `Danh_sach_du_thi_${sanitizeFileName(exam.name)}.pdf`);
+  saveAs(blob, `Danh_sach_du_thi_${sanitizeFileName(exam.name)}${fileSuffix}.pdf`);
 }
 
 // ============================================================================
@@ -1628,10 +1652,11 @@ export async function buildSubmissionSheetsDocxBlob(
 export async function exportSubmissionSheetsDocx(
   exam: Exam,
   groups: SubmissionExportGroup[],
-  options: ExportOptions
+  options: ExportOptions,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildSubmissionSheetsDocxBlob(exam, groups, options);
-  saveAs(blob, `Phieu_thu_bai_${sanitizeFileName(exam.name)}.docx`);
+  saveAs(blob, `Phieu_thu_bai_${sanitizeFileName(exam.name)}${fileSuffix}.docx`);
 }
 
 export async function buildSubmissionSheetsExcelBlob(
@@ -1830,10 +1855,11 @@ export async function buildSubmissionSheetsExcelBlob(
 export async function exportSubmissionSheetsExcel(
   exam: Exam,
   groups: SubmissionExportGroup[],
-  options: ExportOptions
+  options: ExportOptions,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildSubmissionSheetsExcelBlob(exam, groups, options);
-  saveAs(blob, `Phieu_thu_bai_${sanitizeFileName(exam.name)}.xlsx`);
+  saveAs(blob, `Phieu_thu_bai_${sanitizeFileName(exam.name)}${fileSuffix}.xlsx`);
 }
 
 export async function buildSubmissionSheetsPdfBlob(
@@ -2061,10 +2087,11 @@ export async function buildSubmissionSheetsPdfBlob(
 export async function exportSubmissionSheetsPdf(
   exam: Exam,
   groups: SubmissionExportGroup[],
-  options: ExportOptions
+  options: ExportOptions,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildSubmissionSheetsPdfBlob(exam, groups, options);
-  saveAs(blob, `Phieu_thu_bai_${sanitizeFileName(exam.name)}.pdf`);
+  saveAs(blob, `Phieu_thu_bai_${sanitizeFileName(exam.name)}${fileSuffix}.pdf`);
 }
 
 // ============================================================================
@@ -2397,10 +2424,11 @@ export async function buildGradingSheetsDocxBlob(
 export async function exportGradingSheetsDocx(
   exam: Exam,
   groups: GradingExportGroup[],
-  options: ExportOptions
+  options: ExportOptions,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildGradingSheetsDocxBlob(exam, groups, options);
-  saveAs(blob, `Phieu_cham_bai_${sanitizeFileName(exam.name)}.docx`);
+  saveAs(blob, `Phieu_cham_bai_${sanitizeFileName(exam.name)}${fileSuffix}.docx`);
 }
 
 export async function buildGradingSheetsExcelBlob(
@@ -2572,10 +2600,11 @@ export async function buildGradingSheetsExcelBlob(
 export async function exportGradingSheetsExcel(
   exam: Exam,
   groups: GradingExportGroup[],
-  options: ExportOptions
+  options: ExportOptions,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildGradingSheetsExcelBlob(exam, groups, options);
-  saveAs(blob, `Phieu_cham_bai_${sanitizeFileName(exam.name)}.xlsx`);
+  saveAs(blob, `Phieu_cham_bai_${sanitizeFileName(exam.name)}${fileSuffix}.xlsx`);
 }
 
 export async function buildGradingSheetsPdfBlob(
@@ -2767,10 +2796,11 @@ export async function buildGradingSheetsPdfBlob(
 export async function exportGradingSheetsPdf(
   exam: Exam,
   groups: GradingExportGroup[],
-  options: ExportOptions
+  options: ExportOptions,
+  fileSuffix = ''
 ): Promise<void> {
   const blob = await buildGradingSheetsPdfBlob(exam, groups, options);
-  saveAs(blob, `Phieu_cham_bai_${sanitizeFileName(exam.name)}.pdf`);
+  saveAs(blob, `Phieu_cham_bai_${sanitizeFileName(exam.name)}${fileSuffix}.pdf`);
 }
 
 // ============================================================================
@@ -3004,6 +3034,8 @@ export function collectAllExamFormGroups(exam: Exam, students: Student[]): ExamF
   };
 }
 
+export type ArchiveSiteExportMode = 'PER_SITE_FOLDERS' | 'MERGED_ALL' | ExamSite;
+
 export async function buildExamFormsArchiveZipBlob(
   exam: Exam,
   students: Student[],
@@ -3016,6 +3048,7 @@ export async function buildExamFormsArchiveZipBlob(
     includePhach?: boolean;
     includeMergePhach?: boolean;
     phachSheets?: PhachSheet[];
+    siteExportMode?: ArchiveSiteExportMode;
   }
 ): Promise<{
   blob: Blob;
@@ -3027,6 +3060,8 @@ export async function buildExamFormsArchiveZipBlob(
   const includeMinutes = options?.includeMinutes ?? false;
   const includePhach = options?.includePhach ?? false;
   const includeMergePhach = options?.includeMergePhach ?? false;
+  const siteExportMode: ArchiveSiteExportMode = options?.siteExportMode ?? 'PER_SITE_FOLDERS';
+
   if (
     !includeMinutes &&
     !includePhach &&
@@ -3057,178 +3092,232 @@ export async function buildExamFormsArchiveZipBlob(
   const includeDocx = formatChoice === 'all' || formatChoice === 'docx';
   const includeXlsx = formatChoice === 'all' || formatChoice === 'xlsx';
 
-  const dirAttendance = zip.folder('01_Danh_sach_du_thi')!;
-  const dirSubmission = zip.folder('02_Phieu_thu_bai')!;
-  const dirGrading = zip.folder('03_Phieu_cham_bai')!;
+  const allPhachGroups =
+    includePhach || includeMergePhach
+      ? collectAllPhachGroupsForExam(exam, students, options?.phachSheets ?? [])
+      : [];
+  const allMinutesContexts = includeMinutes ? collectDefaultMinutesContexts(exam) : [];
+  const phachCfg = normalizePhachConfig(exam.phachConfig);
+  const attachedBlobs = includeMinutes
+    ? await Promise.all(
+        ATTACHED_MINUTES_DOCUMENTS.map(async (attached) => ({
+          name: attached.downloadFileName,
+          blob: await fetchAttachedMinutesBlob(attached),
+        }))
+      )
+    : [];
 
   let fileCount = 0;
 
-  if (bundleData.attendanceGroups.length > 0) {
-    if (includePdf) {
-      dirAttendance.file(
-        `Danh_sach_du_thi_${slug}.pdf`,
-        await buildAttendanceListPdfBlob(exam, bundleData.attendanceGroups, attendanceOpts)
-      );
-      fileCount += 1;
-    }
-    if (includeDocx) {
-      dirAttendance.file(
-        `Danh_sach_du_thi_${slug}.docx`,
-        await buildAttendanceListDocxBlob(exam, bundleData.attendanceGroups, attendanceOpts)
-      );
-      fileCount += 1;
-    }
-    if (includeXlsx) {
-      dirAttendance.file(
-        `Danh_sach_du_thi_${slug}.xlsx`,
-        await buildAttendanceListExcelBlob(exam, bundleData.attendanceGroups, attendanceOpts)
-      );
-      fileCount += 1;
-    }
-  }
+  const writeBundleIntoRoot = async (
+    root: JSZip,
+    filterSite: ExamSite | null,
+    suffix: string
+  ) => {
+    const attGroups = filterSite
+      ? bundleData.attendanceGroups.filter((g) => g.siteName === filterSite)
+      : bundleData.attendanceGroups;
+    const subGroups = filterSite
+      ? bundleData.submissionGroups.filter((g) => g.siteName === filterSite)
+      : bundleData.submissionGroups;
+    const gradGroups = filterSite
+      ? bundleData.gradingGroups.filter((g) => g.siteName === filterSite)
+      : bundleData.gradingGroups;
+    const phachGroups = filterSite
+      ? allPhachGroups.filter((g) => g.siteName === filterSite)
+      : allPhachGroups;
+    const minutesCtxs = filterSite
+      ? allMinutesContexts.filter((c) => c.siteName === filterSite)
+      : allMinutesContexts;
 
-  if (bundleData.submissionGroups.length > 0) {
-    if (includePdf) {
-      dirSubmission.file(
-        `Phieu_thu_bai_${slug}.pdf`,
-        await buildSubmissionSheetsPdfBlob(exam, bundleData.submissionGroups, sheetOpts)
-      );
-      fileCount += 1;
+    if (attGroups.length > 0) {
+      const dirAttendance = root.folder('01_Danh_sach_du_thi')!;
+      if (includePdf) {
+        dirAttendance.file(
+          `Danh_sach_du_thi_${slug}${suffix}.pdf`,
+          await buildAttendanceListPdfBlob(exam, attGroups, attendanceOpts)
+        );
+        fileCount += 1;
+      }
+      if (includeDocx) {
+        dirAttendance.file(
+          `Danh_sach_du_thi_${slug}${suffix}.docx`,
+          await buildAttendanceListDocxBlob(exam, attGroups, attendanceOpts)
+        );
+        fileCount += 1;
+      }
+      if (includeXlsx) {
+        dirAttendance.file(
+          `Danh_sach_du_thi_${slug}${suffix}.xlsx`,
+          await buildAttendanceListExcelBlob(exam, attGroups, attendanceOpts)
+        );
+        fileCount += 1;
+      }
     }
-    if (includeDocx) {
-      dirSubmission.file(
-        `Phieu_thu_bai_${slug}.docx`,
-        await buildSubmissionSheetsDocxBlob(exam, bundleData.submissionGroups, sheetOpts)
-      );
-      fileCount += 1;
-    }
-    if (includeXlsx) {
-      dirSubmission.file(
-        `Phieu_thu_bai_${slug}.xlsx`,
-        await buildSubmissionSheetsExcelBlob(exam, bundleData.submissionGroups, sheetOpts)
-      );
-      fileCount += 1;
-    }
-  }
 
-  if (bundleData.gradingGroups.length > 0) {
-    if (includePdf) {
-      dirGrading.file(
-        `Phieu_cham_bai_${slug}.pdf`,
-        await buildGradingSheetsPdfBlob(exam, bundleData.gradingGroups, sheetOpts)
-      );
-      fileCount += 1;
+    if (subGroups.length > 0) {
+      const dirSubmission = root.folder('02_Phieu_thu_bai')!;
+      if (includePdf) {
+        dirSubmission.file(
+          `Phieu_thu_bai_${slug}${suffix}.pdf`,
+          await buildSubmissionSheetsPdfBlob(exam, subGroups, sheetOpts)
+        );
+        fileCount += 1;
+      }
+      if (includeDocx) {
+        dirSubmission.file(
+          `Phieu_thu_bai_${slug}${suffix}.docx`,
+          await buildSubmissionSheetsDocxBlob(exam, subGroups, sheetOpts)
+        );
+        fileCount += 1;
+      }
+      if (includeXlsx) {
+        dirSubmission.file(
+          `Phieu_thu_bai_${slug}${suffix}.xlsx`,
+          await buildSubmissionSheetsExcelBlob(exam, subGroups, sheetOpts)
+        );
+        fileCount += 1;
+      }
     }
-    if (includeDocx) {
-      dirGrading.file(
-        `Phieu_cham_bai_${slug}.docx`,
-        await buildGradingSheetsDocxBlob(exam, bundleData.gradingGroups, sheetOpts)
-      );
-      fileCount += 1;
-    }
-    if (includeXlsx) {
-      dirGrading.file(
-        `Phieu_cham_bai_${slug}.xlsx`,
-        await buildGradingSheetsExcelBlob(exam, bundleData.gradingGroups, sheetOpts)
-      );
-      fileCount += 1;
-    }
-  }
 
-  if (includeMinutes) {
-    const dirMinutes = zip.folder('04_Bo_bien_ban_thi')!;
-    const contexts = collectDefaultMinutesContexts(exam);
-    const allTemplateIds = EXAM_MINUTES_TEMPLATES.map((t) => t.id);
-    const pdfMinutesIds = allTemplateIds.filter((id) => id !== 'M14');
-    if (includePdf) {
-      dirMinutes.file(
-        `Bo_bien_ban_thi_${slug}.pdf`,
-        await buildExamMinutesPdfBlob(contexts, pdfMinutesIds, fontSize)
-      );
-      fileCount += 1;
-      dirMinutes.file(
-        `Lich_trong_Hieu_lenh_trong_${slug}.pdf`,
-        await buildExamMinutesPdfBlob(contexts, ['M14'], fontSize)
-      );
-      fileCount += 1;
+    if (gradGroups.length > 0) {
+      const dirGrading = root.folder('03_Phieu_cham_bai')!;
+      if (includePdf) {
+        dirGrading.file(
+          `Phieu_cham_bai_${slug}${suffix}.pdf`,
+          await buildGradingSheetsPdfBlob(exam, gradGroups, sheetOpts)
+        );
+        fileCount += 1;
+      }
+      if (includeDocx) {
+        dirGrading.file(
+          `Phieu_cham_bai_${slug}${suffix}.docx`,
+          await buildGradingSheetsDocxBlob(exam, gradGroups, sheetOpts)
+        );
+        fileCount += 1;
+      }
+      if (includeXlsx) {
+        dirGrading.file(
+          `Phieu_cham_bai_${slug}${suffix}.xlsx`,
+          await buildGradingSheetsExcelBlob(exam, gradGroups, sheetOpts)
+        );
+        fileCount += 1;
+      }
     }
-    if (includeDocx) {
-      dirMinutes.file(
-        `Bo_bien_ban_thi_${slug}.docx`,
-        await buildExamMinutesDocxBlob(contexts, allTemplateIds, fontSize)
-      );
-      fileCount += 1;
-    }
-    if (includeXlsx) {
-      dirMinutes.file(
-        `Bo_bien_ban_thi_${slug}.xlsx`,
-        await buildExamMinutesExcelBlob(contexts, allTemplateIds, fontSize)
-      );
-      fileCount += 1;
-    }
-    for (const attached of ATTACHED_MINUTES_DOCUMENTS) {
-      const originalBlob = await fetchAttachedMinutesBlob(attached);
-      dirMinutes.file(attached.downloadFileName, originalBlob);
-      fileCount += 1;
-    }
-  }
 
-  if (includePhach) {
-    const phachCfg = normalizePhachConfig(exam.phachConfig);
-    const phachGroups = collectAllPhachGroupsForExam(exam, students, options?.phachSheets ?? []);
-    if (phachGroups.length > 0) {
-      const dirPhach = zip.folder('05_Phieu_ghi_so_phach')!;
+    if (includeMinutes && minutesCtxs.length > 0) {
+      const dirMinutes = root.folder('04_Bo_bien_ban_thi')!;
+      const allTemplateIds = EXAM_MINUTES_TEMPLATES.map((t) => t.id);
+      const pdfMinutesIds = allTemplateIds.filter((id) => id !== 'M14');
+      if (includePdf) {
+        dirMinutes.file(
+          `Bo_bien_ban_thi_${slug}${suffix}.pdf`,
+          await buildExamMinutesPdfBlob(minutesCtxs, pdfMinutesIds, fontSize)
+        );
+        fileCount += 1;
+        dirMinutes.file(
+          `Lich_trong_Hieu_lenh_trong_${slug}${suffix}.pdf`,
+          await buildExamMinutesPdfBlob(minutesCtxs, ['M14'], fontSize)
+        );
+        fileCount += 1;
+      }
+      if (includeDocx) {
+        dirMinutes.file(
+          `Bo_bien_ban_thi_${slug}${suffix}.docx`,
+          await buildExamMinutesDocxBlob(minutesCtxs, allTemplateIds, fontSize)
+        );
+        fileCount += 1;
+      }
+      if (includeXlsx) {
+        dirMinutes.file(
+          `Bo_bien_ban_thi_${slug}${suffix}.xlsx`,
+          await buildExamMinutesExcelBlob(minutesCtxs, allTemplateIds, fontSize)
+        );
+        fileCount += 1;
+      }
+      for (const attached of attachedBlobs) {
+        dirMinutes.file(attached.name, attached.blob);
+        fileCount += 1;
+      }
+    }
+
+    if (includePhach && phachGroups.length > 0) {
+      const dirPhach = root.folder('05_Phieu_ghi_so_phach')!;
       if (includePdf) {
         dirPhach.file(
-          `Phieu_ghi_so_phach_${slug}.pdf`,
+          `Phieu_ghi_so_phach_${slug}${suffix}.pdf`,
           await buildPhachSheetsPdfBlob(exam, phachGroups, sheetOpts, phachCfg)
         );
         fileCount += 1;
       }
       if (includeDocx) {
         dirPhach.file(
-          `Phieu_ghi_so_phach_${slug}.docx`,
+          `Phieu_ghi_so_phach_${slug}${suffix}.docx`,
           await buildPhachSheetsDocxBlob(exam, phachGroups, sheetOpts, phachCfg)
         );
         fileCount += 1;
       }
       if (includeXlsx) {
         dirPhach.file(
-          `Phieu_ghi_so_phach_${slug}.xlsx`,
+          `Phieu_ghi_so_phach_${slug}${suffix}.xlsx`,
           await buildPhachSheetsExcelBlob(exam, phachGroups, sheetOpts, phachCfg)
         );
         fileCount += 1;
       }
     }
-  }
 
-  if (includeMergePhach) {
-    const phachCfg = normalizePhachConfig(exam.phachConfig);
-    const phachGroups = collectAllPhachGroupsForExam(exam, students, options?.phachSheets ?? []);
-    if (phachGroups.length > 0) {
-      const dirMerge = zip.folder('06_Phieu_ghep_phach_nhap_diem')!;
+    if (includeMergePhach && phachGroups.length > 0) {
+      const dirMerge = root.folder('06_Phieu_ghep_phach_nhap_diem')!;
       if (includePdf) {
         dirMerge.file(
-          `Phieu_ghep_phach_nhap_diem_${slug}.pdf`,
+          `Phieu_ghep_phach_nhap_diem_${slug}${suffix}.pdf`,
           await buildMergePhachPdfBlob(exam, phachGroups, attendanceOpts, phachCfg)
         );
         fileCount += 1;
       }
       if (includeDocx) {
         dirMerge.file(
-          `Phieu_ghep_phach_nhap_diem_${slug}.docx`,
+          `Phieu_ghep_phach_nhap_diem_${slug}${suffix}.docx`,
           await buildMergePhachDocxBlob(exam, phachGroups, attendanceOpts, phachCfg)
         );
         fileCount += 1;
       }
       if (includeXlsx) {
         dirMerge.file(
-          `Phieu_ghep_phach_nhap_diem_${slug}.xlsx`,
+          `Phieu_ghep_phach_nhap_diem_${slug}${suffix}.xlsx`,
           await buildMergePhachExcelBlob(exam, phachGroups, attendanceOpts, phachCfg)
         );
         fileCount += 1;
       }
     }
+  };
+
+  let filenameSuffix = '';
+  if (siteExportMode === 'MERGED_ALL') {
+    await writeBundleIntoRoot(zip, null, '');
+  } else if (siteExportMode === SITE_MAIN || siteExportMode === SITE_YEN_SON) {
+    const suffix = `_${shortSiteCode(siteExportMode)}`;
+    filenameSuffix = suffix;
+    await writeBundleIntoRoot(zip, siteExportMode, suffix);
+  } else {
+    // PER_SITE_FOLDERS
+    const activeSites = ALL_SITES.filter((site) => {
+      return (
+        bundleData.attendanceGroups.some((g) => g.siteName === site) ||
+        bundleData.submissionGroups.some((g) => g.siteName === site) ||
+        bundleData.gradingGroups.some((g) => g.siteName === site) ||
+        allPhachGroups.some((g) => g.siteName === site) ||
+        (includeMinutes && allMinutesContexts.some((c) => c.siteName === site))
+      );
+    });
+    const sitesToExport = activeSites.length > 0 ? activeSites : [SITE_MAIN];
+    for (const site of sitesToExport) {
+      const folderName =
+        site === SITE_MAIN ? 'DIEM_TRUONG_CHINH_HOP_NHAT' : 'PHAN_HIEU_YEN_SON';
+      const siteFolder = zip.folder(folderName)!;
+      await writeBundleIntoRoot(siteFolder, site, `_${shortSiteCode(site)}`);
+    }
+    filenameSuffix = '_Theo_diem_thi';
   }
 
   const blob = await zip.generateAsync({
@@ -3237,7 +3326,7 @@ export async function buildExamFormsArchiveZipBlob(
     compressionOptions: { level: 6 },
   });
 
-  const filename = `Ho_so_thi_${slug}.zip`;
+  const filename = `Ho_so_thi_${slug}${filenameSuffix}.zip`;
   return { blob, filename, fileCount, bundleData };
 }
 
@@ -3253,6 +3342,7 @@ export async function exportExamFormsArchiveZip(
     includePhach?: boolean;
     includeMergePhach?: boolean;
     phachSheets?: PhachSheet[];
+    siteExportMode?: ArchiveSiteExportMode;
   }
 ): Promise<{
   filename: string;

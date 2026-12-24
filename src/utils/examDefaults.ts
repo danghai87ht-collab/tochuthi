@@ -255,6 +255,23 @@ export function formatScheduleSubjectLabel(sub: Pick<ExamScheduleItem, 'subjectN
   return sub.subjectName;
 }
 
+export function formatExamSubjectsList(exam: Pick<Exam, 'subjects' | 'subject'>): string {
+  const list = exam.subjects ?? [];
+  if (list.length === 0) return (exam.subject || '').trim();
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (const sub of list) {
+    const label = (sub.subjectName || '').trim();
+    if (!label) continue;
+    const key = label.toLocaleLowerCase('vi');
+    if (!seen.has(key)) {
+      seen.add(key);
+      labels.push(label);
+    }
+  }
+  return labels.join(', ');
+}
+
 export function getPlanKey(scheduleId: string, site: ExamSite): string {
   return `${scheduleId}__${site}`;
 }

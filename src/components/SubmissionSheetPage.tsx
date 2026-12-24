@@ -29,6 +29,7 @@ import {
 } from '../utils/exporters';
 import { ExportToolbar } from './ExportToolbar';
 import { DottedLine, DottedSegments } from './DottedLine';
+import { shortSiteCode } from '../utils/exportPrimitives';
 
 interface SubmissionSheetPageProps {
   exam: Exam | null;
@@ -89,7 +90,11 @@ export function SubmissionSheetPage({
   const [selectedSite, setSelectedSite] = useState<ExamSite>(SITE_MAIN);
   const [selectedRoomId, setSelectedRoomId] = useState<string>('');
   const [exportScope, setExportScope] = useState<
-    'CURRENT_ROOM' | 'CURRENT_SITE' | 'CURRENT_SUBJECT_ALL_SITES' | 'WHOLE_EXAM'
+    | 'CURRENT_ROOM'
+    | 'CURRENT_SITE'
+    | 'ALL_SUBJECTS_CURRENT_SITE'
+    | 'CURRENT_SUBJECT_ALL_SITES'
+    | 'WHOLE_EXAM'
   >('CURRENT_SITE');
   const [exportOptions, setExportOptions] = useState<ExportOptions>({
     orientation: 'portrait',
@@ -201,6 +206,16 @@ export function SubmissionSheetPage({
       return buildGroupsForScheduleSite(selectedSchedule, selectedSite);
     }
 
+    if (exportScope === 'ALL_SUBJECTS_CURRENT_SITE') {
+      const groups: SubmissionExportGroup[] = [];
+      for (const sched of subjects) {
+        if (sched.sites.includes(selectedSite)) {
+          groups.push(...buildGroupsForScheduleSite(sched, selectedSite));
+        }
+      }
+      return groups;
+    }
+
     if (exportScope === 'CURRENT_SUBJECT_ALL_SITES') {
       const groups: SubmissionExportGroup[] = [];
       for (const site of ALL_SITES.filter((s) => selectedSchedule.sites.includes(s))) {
@@ -228,13 +243,25 @@ export function SubmissionSheetPage({
     );
   }
 
+  const isSingleSiteScope =
+    exportScope === 'CURRENT_ROOM' ||
+    exportScope === 'CURRENT_SITE' ||
+    exportScope === 'ALL_SUBJECTS_CURRENT_SITE';
+  const siteFileSuffix = isSingleSiteScope ? `_${shortSiteCode(selectedSite)}` : '';
+  const recordScopeLabel = isSingleSiteScope ? ` - ${selectedSite}` : '';
+
   const handleExportWord = async () => {
     setBusyFormat('docx');
     try {
-      await exportSubmissionSheetsDocx(normalizedExam, exportGroups, exportOptions);
+      await exportSubmissionSheetsDocx(
+        normalizedExam,
+        exportGroups,
+        exportOptions,
+        siteFileSuffix
+      );
       await onRecordForm(
         'submission_sheet',
-        `Xuất phiếu thu bài (${exportGroups.length} phòng)`,
+        `Xuất phiếu thu bài (${exportGroups.length} phòng${recordScopeLabel})`,
         'docx'
       );
     } finally {
@@ -245,10 +272,15 @@ export function SubmissionSheetPage({
   const handleExportExcel = async () => {
     setBusyFormat('xlsx');
     try {
-      await exportSubmissionSheetsExcel(normalizedExam, exportGroups, exportOptions);
+      await exportSubmissionSheetsExcel(
+        normalizedExam,
+        exportGroups,
+        exportOptions,
+        siteFileSuffix
+      );
       await onRecordForm(
         'submission_sheet',
-        `Xuất phiếu thu bài (${exportGroups.length} phòng)`,
+        `Xuất phiếu thu bài (${exportGroups.length} phòng${recordScopeLabel})`,
         'xlsx'
       );
     } finally {
@@ -259,10 +291,15 @@ export function SubmissionSheetPage({
   const handleExportPdf = async () => {
     setBusyFormat('pdf');
     try {
-      await exportSubmissionSheetsPdf(normalizedExam, exportGroups, exportOptions);
+      await exportSubmissionSheetsPdf(
+        normalizedExam,
+        exportGroups,
+        exportOptions,
+        siteFileSuffix
+      );
       await onRecordForm(
         'submission_sheet',
-        `Xuất phiếu thu bài (${exportGroups.length} phòng)`,
+        `Xuất phiếu thu bài (${exportGroups.length} phòng${recordScopeLabel})`,
         'pdf'
       );
     } finally {
@@ -273,7 +310,7 @@ export function SubmissionSheetPage({
   const handlePrint = async () => {
     await onRecordForm(
       'submission_sheet',
-      `In phiếu thu bài (${exportGroups.length} phòng)`,
+      `In phiếu thu bài (${exportGroups.length} phòng${recordScopeLabel})`,
       'print'
     );
     setTimeout(() => window.print(), 100);
@@ -345,6 +382,7 @@ export function SubmissionSheetPage({
                   e.target.value as
                     | 'CURRENT_ROOM'
                     | 'CURRENT_SITE'
+                    | 'ALL_SUBJECTS_CURRENT_SITE'
                     | 'CURRENT_SUBJECT_ALL_SITES'
                     | 'WHOLE_EXAM'
                 )
@@ -354,6 +392,9 @@ export function SubmissionSheetPage({
               <option value="CURRENT_ROOM">Chỉ phòng đang chọn</option>
               <option value="CURRENT_SITE">
                 Tất cả phòng của {selectedSite} (môn này)
+              </option>
+              <option value="ALL_SUBJECTS_CURRENT_SITE">
+                Tất cả môn thi tại {selectedSite}
               </option>
               <option value="CURRENT_SUBJECT_ALL_SITES">
                 Cả hai điểm thi (môn {selectedSchedule?.subjectName})

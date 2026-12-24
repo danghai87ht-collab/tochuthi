@@ -28,6 +28,7 @@ import {
 } from '../utils/exporters';
 import { ExportToolbar } from './ExportToolbar';
 import { DottedLine } from './DottedLine';
+import { shortSiteCode } from '../utils/exportPrimitives';
 
 interface GradingSheetPageProps {
   exam: Exam | null;
@@ -89,7 +90,11 @@ export function GradingSheetPage({
   const [selectedSite, setSelectedSite] = useState<ExamSite>(SITE_MAIN);
   const [scopeId, setScopeId] = useState<string>('ALL');
   const [exportScope, setExportScope] = useState<
-    'CURRENT' | 'ALL_ROOMS_SITE' | 'ALL_SITES_SUBJECT' | 'WHOLE_EXAM'
+    | 'CURRENT'
+    | 'ALL_ROOMS_SITE'
+    | 'ALL_SUBJECTS_CURRENT_SITE'
+    | 'ALL_SITES_SUBJECT'
+    | 'WHOLE_EXAM'
   >('ALL_ROOMS_SITE');
   const [exportOptions, setExportOptions] = useState<ExportOptions>({
     orientation: 'portrait',
@@ -230,6 +235,16 @@ export function GradingSheetPage({
       return buildSiteGroups(selectedSchedule, selectedSite);
     }
 
+    if (exportScope === 'ALL_SUBJECTS_CURRENT_SITE') {
+      const groups: GradingExportGroup[] = [];
+      for (const sched of subjects) {
+        if (sched.sites.includes(selectedSite)) {
+          groups.push(...buildSiteGroups(sched, selectedSite));
+        }
+      }
+      return groups;
+    }
+
     if (exportScope === 'ALL_SITES_SUBJECT') {
       const groups: GradingExportGroup[] = [];
       for (const site of ALL_SITES.filter((s) => selectedSchedule.sites.includes(s))) {
@@ -278,13 +293,25 @@ export function GradingSheetPage({
     );
   }
 
+  const isSingleSiteScope =
+    exportScope === 'CURRENT' ||
+    exportScope === 'ALL_ROOMS_SITE' ||
+    exportScope === 'ALL_SUBJECTS_CURRENT_SITE';
+  const siteFileSuffix = isSingleSiteScope ? `_${shortSiteCode(selectedSite)}` : '';
+  const recordScopeLabel = isSingleSiteScope ? ` - ${selectedSite}` : '';
+
   const handleExportWord = async () => {
     setBusyFormat('docx');
     try {
-      await exportGradingSheetsDocx(normalizedExam, exportGroups, exportOptions);
+      await exportGradingSheetsDocx(
+        normalizedExam,
+        exportGroups,
+        exportOptions,
+        siteFileSuffix
+      );
       await onRecordForm(
         'grading_sheet',
-        `Xuất phiếu chấm bài (${exportGroups.length} phiếu)`,
+        `Xuất phiếu chấm bài (${exportGroups.length} phiếu${recordScopeLabel})`,
         'docx'
       );
     } finally {
@@ -295,10 +322,15 @@ export function GradingSheetPage({
   const handleExportExcel = async () => {
     setBusyFormat('xlsx');
     try {
-      await exportGradingSheetsExcel(normalizedExam, exportGroups, exportOptions);
+      await exportGradingSheetsExcel(
+        normalizedExam,
+        exportGroups,
+        exportOptions,
+        siteFileSuffix
+      );
       await onRecordForm(
         'grading_sheet',
-        `Xuất phiếu chấm bài (${exportGroups.length} phiếu)`,
+        `Xuất phiếu chấm bài (${exportGroups.length} phiếu${recordScopeLabel})`,
         'xlsx'
       );
     } finally {
@@ -309,10 +341,15 @@ export function GradingSheetPage({
   const handleExportPdf = async () => {
     setBusyFormat('pdf');
     try {
-      await exportGradingSheetsPdf(normalizedExam, exportGroups, exportOptions);
+      await exportGradingSheetsPdf(
+        normalizedExam,
+        exportGroups,
+        exportOptions,
+        siteFileSuffix
+      );
       await onRecordForm(
         'grading_sheet',
-        `Xuất phiếu chấm bài (${exportGroups.length} phiếu)`,
+        `Xuất phiếu chấm bài (${exportGroups.length} phiếu${recordScopeLabel})`,
         'pdf'
       );
     } finally {
@@ -323,7 +360,7 @@ export function GradingSheetPage({
   const handlePrint = async () => {
     await onRecordForm(
       'grading_sheet',
-      `In phiếu chấm bài (${exportGroups.length} phiếu)`,
+      `In phiếu chấm bài (${exportGroups.length} phiếu${recordScopeLabel})`,
       'print'
     );
     setTimeout(() => window.print(), 100);
@@ -396,6 +433,7 @@ export function GradingSheetPage({
                   e.target.value as
                     | 'CURRENT'
                     | 'ALL_ROOMS_SITE'
+                    | 'ALL_SUBJECTS_CURRENT_SITE'
                     | 'ALL_SITES_SUBJECT'
                     | 'WHOLE_EXAM'
                 )
@@ -404,6 +442,9 @@ export function GradingSheetPage({
             >
               <option value="CURRENT">Theo phạm vi đang chọn</option>
               <option value="ALL_ROOMS_SITE">Từng phòng tại {selectedSite}</option>
+              <option value="ALL_SUBJECTS_CURRENT_SITE">
+                Tất cả môn thi tại {selectedSite}
+              </option>
               <option value="ALL_SITES_SUBJECT">
                 Cả hai điểm thi (môn {selectedSchedule?.subjectName})
               </option>
